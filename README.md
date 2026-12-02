@@ -48,7 +48,7 @@ python -m pip install -r requirements-full.txt
 ```
 
 The four original trained model artifacts are included
-in this authorized private repository. Their paths and
+in this project repository. Their paths and
 SHA-256 checksums are listed in MODEL_MANIFEST.json.
 
 PaddleOCR pretrained assets may require a separate
@@ -67,7 +67,7 @@ Open http://127.0.0.1:8501 in your browser.
 
 The launcher generates portable configuration files.
 
-## Private collaboration repository
+## Project collaboration repository
 
 This repository contains the complete application source
 and all four original trained project models.
@@ -88,7 +88,7 @@ authorized demonstration assets and configuration.
 - Test changes before merging them into main.
 - Preserve model checksums and validation evidence.
 - Do not publish private footage or credentials.
-- Do not redistribute model weights publicly without
+- Do not redistribute model weights further without
   appropriate authorization.
 
 ## Supported input
@@ -138,3 +138,21 @@ publication.
 
 Third-party dependencies and model artifacts remain
 subject to their respective licenses.
+
+
+## Streamlit Cloud deployment
+
+The public website uses streamlit_app.py as its entry point.
+
+Python version: 3.13.
+
+The project overview is publicly accessible.
+Video analysis is initially restricted to authorized testers.
+
+Public repository visibility does not itself grant a license
+to reuse or redistribute third-party code or model artifacts.
+
+See STREAMLIT_DEPLOYMENT.md for deployment details.
+
+Fresh hosted inference and independent accuracy validation
+remain pending.

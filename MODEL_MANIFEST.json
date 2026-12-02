@@ -1,10 +1,10 @@
 {
   "version": "1.4-development",
-  "distribution": "Authorized private collaboration",
+  "distribution": "Public repository publication confirmed by project owner",
   "models_in_repository": true,
   "model_count": 4,
   "models_retrained": false,
-  "public_distribution_authorized": false,
+  "public_distribution_authorized": true,
   "models": {
     "benchmark/models/scorecard/best.pt": {
       "sha256": "1db0fd58ee6e0c09978bf211148075fe4a434bfd1cefec105d22542d8f3d3cdf",
@@ -26,5 +26,6 @@
   "additional_pretrained_dependencies": [
     "PaddleOCR PP-OCRv6_medium_det",
     "PaddleOCR PP-OCRv6_medium_rec"
-  ]
+  ],
+  "public_distribution_permission_basis": "User confirmation; third-party license terms not independently verified"
 }

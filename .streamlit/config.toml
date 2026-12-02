@@ -1,6 +1,6 @@
 [server]
 headless = true
-maxUploadSize = 300
+maxUploadSize = 50
 enableCORS = true
 enableXsrfProtection = true
 
