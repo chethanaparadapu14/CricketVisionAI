@@ -1,0 +1,30 @@
+{
+  "version": "1.4-development",
+  "distribution": "Authorized private collaboration",
+  "models_in_repository": true,
+  "model_count": 4,
+  "models_retrained": false,
+  "public_distribution_authorized": false,
+  "models": {
+    "benchmark/models/scorecard/best.pt": {
+      "sha256": "1db0fd58ee6e0c09978bf211148075fe4a434bfd1cefec105d22542d8f3d3cdf",
+      "bytes": 6248106
+    },
+    "benchmark/models/ball/best.pt": {
+      "sha256": "816a315c699b36e8ec61481f8e443ab94f5c0451c62ff1d3e5f22e172b4fdf33",
+      "bytes": 6250794
+    },
+    "benchmark/models/pitch/best.pt": {
+      "sha256": "c140aa3904ef5425c8f41397e8e2c5d1d43fb5123771f00a8aead441f6f7f238",
+      "bytes": 22519658
+    },
+    "work/application/bowling_phase_model.joblib": {
+      "sha256": "1a777ade3427c3a2c7b9c188fdce765f7061eb95ff8741b31f66d96bed932dec",
+      "bytes": 2566
+    }
+  },
+  "additional_pretrained_dependencies": [
+    "PaddleOCR PP-OCRv6_medium_det",
+    "PaddleOCR PP-OCRv6_medium_rec"
+  ]
+}

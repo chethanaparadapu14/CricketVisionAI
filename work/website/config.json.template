@@ -1,0 +1,7 @@
+{
+  "backend_python": "@@PYTHON@@",
+  "backend_script": "@@WORK@@/application/cricket_app.py",
+  "base": "@@BASE@@",
+  "jobs": "@@WORK@@/website_runs",
+  "demos": {}
+}

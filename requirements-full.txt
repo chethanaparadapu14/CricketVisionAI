@@ -1,0 +1,11 @@
+-r requirements-demo.txt
+opencv-contrib-python==4.10.0.84
+ultralytics==8.4.222
+paddleocr==3.7.0
+paddlex==3.7.0
+transformers==5.22.1
+scikit-learn==1.6.1
+torch==2.14.1
+matplotlib==3.10.0
+joblib
+tqdm
