@@ -200,6 +200,19 @@ def analyze_video(video_path, base, output_dir):
         }
     }
 
+    from scoreboard_pipeline import get_ocr_profile
+
+    configuration.update(
+        get_ocr_profile(inference_device)
+    )
+
+    print(
+        "OCR profile:",
+        configuration["ocr_profile"],
+        flush=True
+    )
+
+
     model_id = hashlib.sha256(
         json.dumps(
             configuration,

@@ -1,0 +1,95 @@
+# CricketVision AI — Development Release v1.5
+
+## Project
+
+Automated Wicket-Taking Delivery Analysis Using Computer Vision.
+
+This release preserves the original trained scoreboard, ball,
+pitch and bowling-phase models.
+
+## Improvements
+
+- Optional experimental PP-OCRv5 Mobile CPU recognition.
+- Original PP-OCRv6 Medium recognition remains available.
+- Separate OCR profile identities for checkpoint handling.
+- Session-specific previous analysis history.
+- Downloadable highlights and selected analysis reports.
+- Simplified public website interface.
+- Hosted video size, duration and resource protection.
+- Timeout protection for the main hosted backend process.
+
+## Validation results
+
+Historical cached regression:
+- Six datasets reproduced their reference candidate counts.
+- Existing cached event records remained unchanged.
+- One split-scoreboard dataset requires video-based testing.
+
+Fresh OCR comparison:
+- Three reference scores matched.
+- Standard OCR mean: 78.4 seconds per sample.
+- Experimental fast OCR mean: 6.96 seconds per sample.
+- Measured speed improvement: approximately 11.27 times.
+
+Fresh end-to-end test:
+- Input: 75-second cricket video segment.
+- Device: CPU.
+- Processing profile: Fast CPU experimental.
+- Total processing time: approximately 16.11 minutes.
+- OCR samples: 150.
+- Scoreboard-positive samples: 142.
+- Raw score samples: 135.
+- Score format agreement: approximately 99.24 percent.
+- Wicket candidates: 4.
+- Localized deliveries: 4.
+- Extracted delivery clips: 4.
+- Candidate trajectories: 3.
+- Selected ball observations: 36.
+- Bounce candidates: 2.
+- Wicket context clips: 4.
+- Generated MP4 files successfully decoded: 8.
+
+Actual generated results were used to test the website
+dashboard, session history and highlight archive export.
+
+These figures describe processing coverage and internal
+consistency, not independently established prediction accuracy.
+
+## Deployment configuration
+
+Local application:
+- Maximum configured upload size: 1024 MB.
+- Standard OCR remains the default.
+
+Hosted application:
+- Public interface browsing does not require an access code.
+- Video uploads require authorized access.
+- Initial effective upload limit: 50 MB.
+- Video duration limit: approximately 90 seconds.
+- Fast CPU OCR is the default experimental profile.
+- One main analysis at a time.
+- Main backend processing timeout: 25 minutes.
+
+The hosted limits are conservative operating settings,
+not independently measured cloud capacity guarantees.
+
+## Remaining limitations
+
+- Full-length fresh inference remains unvalidated for this release.
+- A 1 GB upload has not been tested.
+- Actual hosted inference must still be verified after deployment.
+- Wicket, ball and bounce candidates require visual review.
+- Physical line and length measurements are not independently
+  calibrated or verified.
+- Analysis history is session-specific, not account-based storage.
+- Downloaded highlight archives can be retained locally.
+- Automatic server-side retention and cleanup remain unfinished.
+- The main backend timeout does not cover every supplementary
+  replay processing operation.
+- Full browser-level privacy and security testing remains pending.
+
+## Privacy
+
+Private test footage, generated validation videos, runtime
+checkpoints and access credentials are not part of this release.
+Users should process only footage they have permission to use.

@@ -2896,6 +2896,485 @@ if not modes:
 
     st.stop()
 
+
+
+def cv_history_root(result, jobs):
+
+    if not isinstance(result, dict):
+        return None
+
+    try:
+
+        root = Path(
+            result["results_directory"]
+        ).resolve()
+
+        relative = root.relative_to(
+            Path(jobs).resolve()
+        )
+
+        if len(relative.parts) < 2:
+            return None
+
+        if not root.is_dir():
+            return None
+
+        return root
+
+    except (
+        KeyError,
+        ValueError,
+        TypeError,
+        OSError
+    ):
+
+        return None
+
+
+def cv_remember_result(state, result, jobs):
+
+    import copy
+
+    root = cv_history_root(result, jobs)
+
+    if root is None:
+        return
+
+    history = dict(
+        state.get("cv_personal_history", {})
+    )
+
+    history[str(root)] = copy.deepcopy(result)
+
+    state["cv_personal_history"] = history
+
+
+def cv_available_history(state, jobs):
+
+    available = {}
+
+    for key, result in state.get(
+        "cv_personal_history", {}
+    ).items():
+
+        root = cv_history_root(result, jobs)
+
+        if root is not None and str(root) == key:
+
+            available[key] = result
+
+    return available
+
+
+def cv_build_highlight_archive(
+    state,
+    selected,
+    jobs,
+    max_bytes=64 * 1024**2
+):
+
+    import io
+    import json
+    import zipfile
+
+    history = cv_available_history(
+        state, jobs
+    )
+
+    if selected not in history:
+
+        raise PermissionError(
+            "Analysis is not available in this session."
+        )
+
+    result = history[selected]
+
+    root = cv_history_root(
+        result, jobs
+    )
+
+    reports = {
+        "wicket_candidates.csv",
+        "delivery_analysis.csv",
+        "bounce_candidates.csv",
+        "context_clip_summary.csv",
+        "fresh_track_points.csv",
+        "fresh_tracking_summary.csv",
+        "association_audit.csv",
+        "geometry_estimates.csv",
+        "automatic_phase_candidates.csv",
+        "automatic_phase_audit.csv",
+        "refined.csv",
+        "extracted.csv"
+    }
+
+    media_folders = {
+        "delivery_analysis",
+        "trajectory_review",
+        "phase57_tracking",
+        "delivery_clips",
+        "context_clips",
+        "extracted_clips",
+        "clips"
+    }
+
+    excluded = {
+        "input_normalization",
+        "input_cache",
+        "raw_input"
+    }
+
+    selected_files = []
+
+    total_bytes = 0
+
+    for path in sorted(root.rglob("*")):
+
+        if not path.is_file():
+            continue
+
+        if path.is_symlink():
+            continue
+
+        resolved = path.resolve()
+
+        if not resolved.is_relative_to(root):
+            continue
+
+        if resolved != path:
+            continue
+
+        relative = path.relative_to(root)
+
+        folders = {
+            part.lower()
+            for part in relative.parts[:-1]
+        }
+
+        if folders & excluded:
+            continue
+
+        is_media = (
+            path.suffix.lower() in {
+                ".mp4",
+                ".png",
+                ".jpg",
+                ".jpeg"
+            }
+            and bool(
+                folders & media_folders
+            )
+        )
+
+        is_report = path.name in reports
+
+        if not (is_media or is_report):
+            continue
+
+        total_bytes += path.stat().st_size
+
+        if total_bytes > max_bytes:
+
+            raise ValueError(
+                "Combined archive exceeds the "
+                "64 MB export limit. Download "
+                "individual highlights instead."
+            )
+
+        selected_files.append(
+            (path, relative)
+        )
+
+    summary_keys = [
+        "input_video",
+        "status",
+        "processing_seconds",
+        "wicket_candidates",
+        "localized_deliveries",
+        "extracted_delivery_clips",
+        "tracked_deliveries",
+        "ball_observations",
+        "bounce_candidates",
+        "context_clips"
+    ]
+
+    summary = {
+        key: result[key]
+        for key in summary_keys
+        if key in result
+    }
+
+    summary["verification_notice"] = (
+        "Candidate results require visual verification."
+    )
+
+    output = io.BytesIO()
+
+    with zipfile.ZipFile(
+        output,
+        "w",
+        compression=zipfile.ZIP_STORED
+    ) as archive:
+
+        archive.writestr(
+            "analysis_summary.json",
+            json.dumps(
+                summary,
+                indent=2,
+                default=str
+            )
+        )
+
+        archive.writestr(
+            "README.txt",
+            "CricketVision AI Analysis Export\n"
+            "Open the included video files to view highlights.\n"
+            "CSV files contain candidate analysis results.\n"
+            "Visual verification remains necessary.\n"
+        )
+
+        for path, relative in selected_files:
+
+            archive.write(
+                path,
+                arcname=relative.as_posix()
+            )
+
+    return output.getvalue()
+
+
+
+
+cv_remember_result(
+    st.session_state,
+    st.session_state.get("new_result"),
+    JOBS
+)
+
+if deployment_mode == "full":
+
+    modes.append("My saved analyses")
+
+
+
+def cv_hosted_video_check(video):
+
+    import json
+    import math
+    import subprocess
+    import shutil
+
+    video = Path(video)
+
+    if video.stat().st_size > 50 * 1024**2:
+
+        return (
+            "This hosted environment currently "
+            "supports uploads up to 50 MB. "
+            "Use the local application for larger videos."
+        )
+
+    free_bytes = shutil.disk_usage(video.parent).free
+
+    required = (
+        2 * 1024**3
+        + 4 * video.stat().st_size
+    )
+
+    if free_bytes < required:
+
+        return (
+            "Insufficient server storage. "
+            "Please contact the administrator."
+        )
+
+    try:
+
+        probe = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries",
+                "stream=width,height,duration:format=duration",
+                "-of", "json",
+                str(video)
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True
+        )
+
+        metadata = json.loads(probe.stdout)
+
+        stream = metadata["streams"][0]
+
+        durations = []
+
+        for value in [
+            stream.get("duration"),
+            metadata.get("format", {}).get("duration")
+        ]:
+
+            try:
+
+                duration = float(value)
+
+                if (
+                    math.isfinite(duration)
+                    and duration > 0
+                ):
+
+                    durations.append(duration)
+
+            except (TypeError, ValueError):
+
+                continue
+
+        if not durations:
+
+            return "Video duration could not be established."
+
+        if max(durations) > 90.5:
+
+            return (
+                "Hosted analysis currently supports "
+                "videos up to 90 seconds. "
+                "Use a shorter clip or the local application."
+            )
+
+        width = int(stream["width"])
+        height = int(stream["height"])
+
+        if width * height > 1920 * 1080:
+
+            return (
+                "Hosted processing currently supports "
+                "video resolutions up to approximately 1080p."
+            )
+
+    except Exception:
+
+        return (
+            "Video metadata could not be validated. "
+            "Please choose a readable video."
+        )
+
+    return None
+
+
+def cv_run_backend(
+    command,
+    env,
+    logfile,
+    live_log,
+    timeout_seconds=None
+):
+
+    import os
+    import signal
+    import threading
+    import subprocess
+
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=env,
+        start_new_session=True
+    )
+
+    timed_out = threading.Event()
+
+    last_stage = "Starting analysis"
+
+    def terminate_group():
+
+        if process.poll() is None:
+
+            try:
+
+                os.killpg(
+                    process.pid,
+                    signal.SIGKILL
+                )
+
+            except ProcessLookupError:
+
+                pass
+
+    def on_timeout():
+
+        if process.poll() is None:
+
+            timed_out.set()
+
+            terminate_group()
+
+    timer = None
+
+    if timeout_seconds is not None:
+
+        timer = threading.Timer(
+            timeout_seconds,
+            on_timeout
+        )
+
+        timer.daemon = True
+        timer.start()
+
+    try:
+
+        for line in process.stdout:
+
+            logfile.write(line)
+            logfile.flush()
+
+            message = line.strip()
+
+            if message.startswith("STAGE"):
+
+                last_stage = message
+
+                live_log.text(message)
+
+            elif message.startswith((
+                "Processing:",
+                "Potential wickets:"
+            )):
+
+                live_log.text(message)
+
+        exit_code = process.wait()
+
+    finally:
+
+        if timer is not None:
+
+            timer.cancel()
+
+        if process.poll() is None:
+
+            terminate_group()
+            process.wait()
+
+        if process.stdout is not None:
+
+            process.stdout.close()
+
+    if timed_out.is_set():
+
+        return (
+            124,
+            "Hosted analysis time limit reached"
+        )
+
+    return exit_code, last_stage
+
+
 mode = st.sidebar.radio(
     "Analysis mode",
     modes
@@ -2937,25 +3416,196 @@ if mode == "View saved analysis":
 # New video analysis mode
 # ----------------------------------------------------------
 
+
+elif mode == "My saved analyses":
+
+    st.subheader("My saved analyses")
+
+    st.caption(
+        "Revisit previous analyses from this session. "
+        "Download highlights to retain them after "
+        "closing the website."
+    )
+
+    history = cv_available_history(
+        st.session_state,
+        JOBS
+    )
+
+    if not history:
+
+        st.info(
+            "No saved analyses in this session. "
+            "Analyze a cricket video to get started."
+        )
+
+        st.stop()
+
+    choices = list(reversed(list(history)))
+
+    selected = st.selectbox(
+        "Select a previous analysis",
+        choices,
+        format_func=lambda key: (
+            str(history[key].get(
+                "input_video", "Cricket video"
+            ))
+            + " | "
+            + str(history[key].get(
+                "status", "Analysis"
+            ))
+            + " | "
+            + Path(key).parent.name[:8]
+        ),
+        key="cv_history_selection"
+    )
+
+    result = history[selected]
+
 else:
 
     st.subheader("Upload cricket footage")
 
+
+    # Hosted analysis authorization.
+
+    hosted = (
+        os.environ.get("CV_HOSTED_MODE") == "1"
+    )
+
+    if hosted and not st.session_state.get(
+        "cv_cloud_analysis_authorized", False
+    ):
+
+        st.info(
+            "Explore CricketVision AI freely. "
+            "Video processing currently requires "
+            "authorized access."
+        )
+
+        if not st.session_state.get(
+            "cv_cloud_analysis_configured", False
+        ):
+
+            st.warning(
+                "Hosted analysis is currently unavailable. "
+                "Contact the project administrator."
+            )
+
+            st.stop()
+
+        with st.form("cv_hosted_upload_unlock"):
+
+            supplied_code = st.text_input(
+                "Analysis access code",
+                type="password"
+            )
+
+            unlock = st.form_submit_button(
+                "Unlock video analysis"
+            )
+
+        if unlock:
+
+            import hmac
+            import hashlib
+
+            expected = str(
+                st.secrets.get(
+                    "CV_ANALYSIS_ACCESS_CODE", ""
+                )
+            ).strip()
+
+            if (
+                len(expected) >= 16
+                and hmac.compare_digest(
+                    supplied_code.encode("utf-8"),
+                    expected.encode("utf-8")
+                )
+            ):
+
+                st.session_state[
+                    "cv_analysis_authorization"
+                ] = hashlib.sha256(
+                    expected.encode("utf-8")
+                ).hexdigest()
+
+                st.rerun()
+
+            else:
+
+                st.error(
+                    "Incorrect analysis access code."
+                )
+
+        st.stop()
+
+
     upload = st.file_uploader(
         "Choose a cricket video",
-        type=["mp4", "mov", "avi", "mkv"]
+        type=["mp4", "mov", "avi", "mkv"],
+        max_upload_size=(
+            50 if hosted else 1024
+        )
     )
 
-    st.caption(
-        "Maximum upload size: 300 MB. "
-        "Designed for supported broadcast footage "
-        "with readable scoreboards."
+
+
+
+    if hosted:
+
+        st.caption(
+            "Hosted demonstration: up to 50 MB "
+            "and 90 seconds of footage. "
+            "Larger videos require local processing."
+        )
+
+    else:
+
+        st.caption(
+            "Maximum upload size: 1024 MB. "
+            "Use footage with a readable scoreboard."
+        )
+
+
+
+
+
+    processing_profile = st.selectbox(
+        "Processing mode",
+        [
+            "Standard OCR",
+            "Fast CPU OCR (experimental)"
+        ],
+        index=1 if hosted else 0,
+        key="cv_processing_profile"
     )
+
+
+    if processing_profile == "Fast CPU OCR (experimental)":
+
+        st.caption(
+            "Faster recognition for CPU systems. "
+            "Accuracy may differ from standard OCR."
+        )
+
+    else:
+
+        st.caption(
+            "Original OCR configuration. "
+            "GPU processing is recommended."
+        )
+
+
 
     st.info(
-        "Analysis can take several minutes. "
-        "Use footage you have permission to process."
+        "Processing time depends on video duration "
+        "and available computing resources. "
+        "Long videos may take hours on CPU. "
+        "Large uploads are subject to server capacity. "
+        "Use only footage you have permission to process."
     )
+
 
     if st.button(
         "Analyze Video",
@@ -2999,6 +3649,15 @@ else:
 
                 f.write(upload.getbuffer())
 
+            if hosted:
+                rejection = cv_hosted_video_check(video)
+                if rejection:
+                    import shutil
+                    shutil.rmtree(job)
+                    st.warning(rejection)
+                    st.stop()
+
+
             progress = st.status(
                 "Starting AI analysis...",
                 expanded=True
@@ -3016,6 +3675,16 @@ else:
             ]
 
             env = os.environ.copy()
+
+            env["CV_OCR_PROFILE"] = (
+                "fast"
+                if processing_profile == "Fast CPU OCR (experimental)"
+                else "standard"
+            )
+            env["NUMEXPR_MAX_THREADS"] = "2"
+            env["NUMEXPR_NUM_THREADS"] = "2"
+            if env["CV_OCR_PROFILE"] == "fast":
+                env["CUDA_VISIBLE_DEVICES"] = ""
             env["MPLBACKEND"] = "Agg"
 
             with (job / "run_log.txt").open(
@@ -3023,35 +3692,19 @@ else:
                 encoding="utf-8"
             ) as logfile:
 
-                process = subprocess.Popen(
+                exit_code, last_backend_stage = cv_run_backend(
                     command,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                    env=env
+                    env,
+                    logfile,
+                    live_log,
+                    timeout_seconds=1500 if hosted else None
                 )
-
-                for line in process.stdout:
-
-                    logfile.write(line)
-                    logfile.flush()
-
-                    message = line.strip()
-
-                    if message.startswith("STAGE"):
-
-                        last_backend_stage = message
-
-                    if (
-                        message.startswith("STAGE")
-                        or message.startswith("Processing:")
-                        or message.startswith("Potential wickets:")
-                    ):
-
-                        live_log.text(message)
-
-                exit_code = process.wait()
+                
+                if exit_code == 124:
+                    st.warning(
+                        "The hosted analysis reached its time limit. "
+                        "Please use a shorter clip or local processing."
+                    )
 
             if exit_code != 0:
 
@@ -3188,6 +3841,98 @@ else:
 if result is None:
 
     st.stop()
+
+
+cv_remember_result(
+    st.session_state,
+    st.session_state.get("new_result"),
+    JOBS
+)
+
+history = cv_available_history(
+    st.session_state,
+    JOBS
+)
+
+export_root = cv_history_root(
+    result, JOBS
+)
+
+if (
+    export_root is not None
+    and str(export_root) in history
+):
+
+    export_key = str(export_root)
+
+    with st.expander(
+        "Save highlights and analysis",
+        expanded=False
+    ):
+
+        st.caption(
+            "Download your highlights and selected "
+            "reports for future access."
+        )
+
+        existing = st.session_state.get(
+            "cv_prepared_export"
+        )
+
+        if (
+            existing is not None
+            and existing["key"] != export_key
+        ):
+
+            st.session_state.pop(
+                "cv_prepared_export", None
+            )
+
+        if st.button(
+            "Prepare highlights archive",
+            key="cv_prepare_archive"
+        ):
+
+            try:
+
+                payload = cv_build_highlight_archive(
+                    st.session_state,
+                    export_key,
+                    JOBS
+                )
+
+                st.session_state[
+                    "cv_prepared_export"
+                ] = {
+                    "key": export_key,
+                    "data": payload
+                }
+
+            except (
+                ValueError,
+                OSError,
+                PermissionError
+            ) as error:
+
+                st.warning(str(error))
+
+        existing = st.session_state.get(
+            "cv_prepared_export"
+        )
+
+        if (
+            existing is not None
+            and existing["key"] == export_key
+        ):
+
+            st.download_button(
+                "Download highlights and reports",
+                data=existing["data"],
+                file_name="CricketVision_Analysis.zip",
+                mime="application/zip",
+                key="cv_download_archive"
+            )
+
 
 analysis_status = result.get("status", "")
 

@@ -1,48 +1,79 @@
-# CricketVision AI - Streamlit Cloud
+# CricketVision AI — Deployment Guide
 
-Development version: v1.4
+## Streamlit Community Cloud
 
-## Deployment settings
+Connect the existing GitHub repository using:
 
+- Repository: CricketVisionAI
 - Branch: main
-- Main file: streamlit_app.py
-- Python: 3.13
-- Runtime: CPU
+- Main application file: streamlit_app.py
 
-## Access control
+Use a Python runtime compatible with the pinned dependencies
+in requirements.txt.
 
-The project overview is public.
+Install the system dependencies listed in packages.txt.
 
-Video analysis is disabled until the administrator
-configures CV_ANALYSIS_ACCESS_CODE using Streamlit Secrets.
+Set the following secret in the Streamlit application settings:
 
-Use a unique access code of at least 16 characters.
-Never commit this access code to GitHub.
+```toml
+CV_ANALYSIS_ACCESS_CODE = "replace-with-a-private-long-access-code"
+```
 
-Authorized users should use only permitted cricket footage.
+Use a unique private access code of at least 16 characters.
+Never commit the actual secret to GitHub.
 
-## Initial resource limits
+The original application interface is publicly accessible.
+The access code unlocks hosted video processing.
 
-- Maximum cloud upload size: 50 MB.
-- CPU thread limits configured.
-- Existing application analysis lock retained.
-- No historical demonstration footage included.
+## Hosted operation
 
-The original application help text may mention 300 MB.
-The cloud configuration enforces the lower 50 MB limit.
+- Effective upload limit: 50 MB.
+- Maximum video duration: approximately 90 seconds.
+- Default processing mode: Fast CPU OCR (experimental).
+- Main backend timeout: 25 minutes.
+- One main analysis at a time.
 
-## Important limitations
+These limits reduce resource pressure but do not guarantee
+successful inference on free hosting.
 
-- Cloud inference performance remains unverified.
-- The access code is an initial shared-access safeguard,
-  not enterprise authentication or comprehensive rate limiting.
-- Uploaded footage and generated results may remain on disk.
-- Automatic retention and cleanup require further validation.
-- Do not use sensitive or confidential video footage.
-- Public unrestricted upload is not enabled initially.
-- No GPU is expected on the initial free cloud deployment.
+OCR model assets may be downloaded on their first use.
+The hosting environment requires sufficient RAM, storage,
+CPU capacity and network connectivity for these dependencies.
 
-## Local development
+Long videos may take hours to process on CPU.
 
-The original launch.py workflow remains unchanged.
-The cloud-specific entry point is streamlit_app.py.
+## Local or capable self-hosted deployment
+
+Install the appropriate compatible dependencies and FFmpeg.
+
+Prepare the portable application configuration:
+
+```bash
+python prepare.py
+```
+
+Launch the original application locally:
+
+```bash
+python launch.py --mode full --host 127.0.0.1 --port 8501
+```
+
+The local upload interface permits up to 1024 MB.
+Actual processing depends on available system resources.
+
+## Saved analyses
+
+Previous analyses remain available in the active browser
+session through My saved analyses.
+
+Use the highlights archive download to retain generated
+media and selected reports outside the website.
+
+Permanent account-based online storage is not implemented.
+Session history may disappear after a browser reload,
+server restart or disconnection.
+
+## Validation
+
+See RELEASE_VALIDATION.md for the measured test results,
+limitations and remaining verification requirements.

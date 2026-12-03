@@ -527,16 +527,54 @@ def process_cricket_frame(frame, scorecard_model, ocr, device='cpu', temp_crop=N
 
 
 
+
+def get_ocr_profile(device="cpu"):
+    import os
+
+    profile = os.environ.get(
+        "CV_OCR_PROFILE", "standard"
+    ).strip().lower()
+
+    if profile not in ("standard", "fast"):
+        raise ValueError("Unknown OCR profile")
+
+    if profile == "fast":
+        if device != "cpu":
+            raise ValueError(
+                "Fast OCR profile requires CPU"
+            )
+
+        return {
+            "ocr_profile": "fast_cpu_experimental",
+            "detector": "PP-OCRv5_mobile_det",
+            "recognizer": "PP-OCRv5_mobile_rec"
+        }
+
+    return {
+        "ocr_profile": "standard",
+        "detector": "PP-OCRv6_medium_det",
+        "recognizer": "PP-OCRv6_medium_rec"
+    }
+
 def load_models(scorecard_path, device="cpu"):
     """Requires the same working PaddleOCR/Transformers and Ultralytics environment."""
     from paddleocr import PaddleOCR
     from ultralytics import YOLO
     if device not in ("cpu", "cuda:0"):
         raise ValueError("Use cpu or cuda:0")
+    profile = get_ocr_profile(device)
+
+    if profile["ocr_profile"] == "fast_cpu_experimental":
+        import torch
+        import cv2
+
+        torch.set_num_threads(2)
+        cv2.setNumThreads(1)
+
     model = YOLO(str(scorecard_path))
     model.to(device)
-    ocr = PaddleOCR(text_detection_model_name="PP-OCRv6_medium_det",
-                    text_recognition_model_name="PP-OCRv6_medium_rec",
+    ocr = PaddleOCR(text_detection_model_name=profile["detector"],
+                    text_recognition_model_name=profile["recognizer"],
                     engine="transformers", device="cpu" if device == "cpu" else "gpu:0",
                     use_doc_orientation_classify=False, use_doc_unwarping=False,
                     use_textline_orientation=False)

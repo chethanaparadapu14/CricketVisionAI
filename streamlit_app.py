@@ -70,103 +70,23 @@ authorized = (
 
 # Public project overview is available without authentication.
 
-if not authorized:
 
-    st.set_page_config(
-        page_title="CricketVision AI",
-        page_icon="🏏",
-        layout="wide"
-    )
+# Public visitors can explore the original interface.
+# Authorization is required only for hosted uploads.
 
-    st.title("🏏 CricketVision AI")
+os.environ["CV_HOSTED_MODE"] = "1"
 
-    st.subheader(
-        "Automated Wicket-Taking Delivery Analysis "
-        "Using Computer Vision"
-    )
+st.session_state[
+    "cv_cloud_analysis_configured"
+] = analysis_configured
 
-    st.caption(
-        "Academic computer vision research project "
-        "| v1.4 Development"
-    )
-
-    st.markdown(
-        "CricketVision AI is designed to analyze "
-        "supported broadcast cricket footage using "
-        "scoreboard recognition, wicket-candidate "
-        "identification, delivery localization, "
-        "ball tracking and conditional pitch geometry."
-    )
-
-    a, b, c = st.columns(3)
-
-    a.metric("Project models", "4")
-    b.metric("Cached datasets evaluated", "7")
-    c.metric("Website tests passed", "11/11")
-
-    st.markdown("### Application workflow")
-
-    st.markdown(
-        "Video upload → Scoreboard detection → "
-        "OCR → Wicket candidate identification → "
-        "Delivery localization → Ball tracking → "
-        "Evidence-based analysis"
-    )
-
-    st.info(
-        "This is a development version. "
-        "Fresh end-to-end inference and independent "
-        "accuracy validation remain pending."
-    )
-
-    st.markdown("### Video analysis")
-
-    if not analysis_configured:
-
-        st.warning(
-            "Hosted video analysis is not yet enabled. "
-            "The project overview is publicly available."
-        )
-
-        st.stop()
-
-    st.caption(
-        "Authorized faculty and project testers can "
-        "access the video-analysis interface."
-    )
-
-    with st.form("cv_analysis_access_form"):
-
-        supplied_code = st.text_input(
-            "Analysis access code",
-            type="password"
-        )
-
-        submitted = st.form_submit_button(
-            "Open video analysis"
-        )
-
-    if submitted:
-
-        if hmac.compare_digest(
-            supplied_code.encode("utf-8"),
-            access_code.encode("utf-8")
-        ):
-
-            st.session_state[
-                "cv_analysis_authorization"
-            ] = access_fingerprint
-
-            st.rerun()
-
-        else:
-
-            st.error("Incorrect analysis access code.")
-
-    st.stop()
+st.session_state[
+    "cv_cloud_analysis_authorized"
+] = authorized
 
 
-# Only authorized sessions reach the full analysis application.
+
+# Prepare the public application interface.
 
 @st.cache_resource(show_spinner=False)
 def prepare_cloud_application(
