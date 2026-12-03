@@ -137,3 +137,45 @@ Previous cached event records remained unchanged.
 These results do not establish independent prediction
 accuracy. Hosted retesting and visual verification
 remain necessary.
+
+
+## v1.6 — Interactive Pitch Intelligence
+
+Added an interactive pitch-relative visualization
+inside the existing Pitch geometry dashboard tab.
+
+Features:
+- Individual wicket trajectory selection.
+- Camera-scene separation.
+- Frame-matched pitch-relative ball observations.
+- Confidence-based interactive observation markers.
+- Pitch-supported bounce candidate markers.
+- Conditional top-down bounce projection when
+  supported by available geometry evidence.
+- Preservation of existing analytics and saved history.
+
+Validation using existing real analysis results:
+- 30-second dataset: 20 of 20 observations represented.
+- 75-second dataset: 34 of 36 observations represented.
+- Combined coverage: 54 of 56 observations.
+- Five individual trajectory charts generated.
+- Interactive dashboard tests passed.
+- Wicket selection and bounce marker tests passed.
+- Saved history and export interface preserved.
+
+The figures describe visualization coverage,
+not independently established prediction accuracy.
+
+Pitch-relative coordinates represent image-space
+positions relative to detected pitch bounding boxes.
+
+They are not calibrated physical coordinates or
+verified three-dimensional trajectories.
+
+Physical projections are withheld when reliable
+geometry evidence is unavailable.
+
+No additional inference, model retraining or
+backend recognition changes were required.
+
+Live v1.6 visualization verification remains pending.

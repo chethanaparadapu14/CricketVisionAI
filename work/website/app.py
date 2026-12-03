@@ -1081,6 +1081,687 @@ def show_conditional_pitch(root, event_id=None):
 
 
 
+
+
+def cv_pitch_read(root, relative):
+
+    import pandas as pd
+
+    root = Path(root).resolve()
+    path = (root / relative).resolve()
+
+    if not path.is_relative_to(root):
+        return pd.DataFrame()
+
+    if not path.is_file():
+        return pd.DataFrame()
+
+    try:
+        return pd.read_csv(path)
+
+    except (
+        OSError,
+        ValueError,
+        pd.errors.ParserError
+    ):
+        return pd.DataFrame()
+
+
+def cv_pitch_box(value):
+
+    import ast
+    import json
+    import math
+
+    if isinstance(value, str):
+
+        if len(value) > 100000:
+            return None
+
+        try:
+            value = json.loads(value)
+
+        except (ValueError, TypeError):
+
+            try:
+                value = ast.literal_eval(value)
+
+            except (ValueError, SyntaxError):
+                return None
+
+    if not isinstance(value, (list, tuple)):
+        return None
+
+    candidates = []
+
+    for item in value:
+
+        if not isinstance(item, dict):
+            continue
+
+        try:
+
+            confidence = float(item["confidence"])
+
+            x1, y1, x2, y2 = map(
+                float, item["xyxy"]
+            )
+
+            if not all(
+                math.isfinite(x)
+                for x in [
+                    confidence, x1, y1, x2, y2
+                ]
+            ):
+                continue
+
+            if (
+                confidence >= 0.50
+                and x2 > x1
+                and y2 > y1
+            ):
+
+                candidates.append((
+                    confidence, x1, y1, x2, y2
+                ))
+
+        except (KeyError, ValueError, TypeError):
+
+            continue
+
+    if not candidates:
+        return None
+
+    return max(candidates)
+
+
+def cv_pitch_tracks(root):
+
+    import pandas as pd
+    import numpy as np
+
+    points = cv_pitch_read(
+        root,
+        "phase57_tracking/fresh_track_points.csv"
+    )
+
+    detections = cv_pitch_read(
+        root,
+        "phase57_tracking/fresh_detections.csv"
+    )
+
+    required = {
+        "event_id", "scene_id", "frame_index",
+        "timestamp", "x", "y", "confidence"
+    }
+
+    if not required.issubset(points.columns):
+        return pd.DataFrame()
+
+    if not {
+        "event_id", "frame_index", "pitch_boxes"
+    }.issubset(detections.columns):
+        return pd.DataFrame()
+
+    points = points.copy()
+
+    detections = detections.copy()
+
+    for table in [points, detections]:
+
+        table["event_id"] = (
+            table["event_id"].astype(str)
+        )
+
+        table["frame_index"] = pd.to_numeric(
+            table["frame_index"],
+            errors="coerce"
+        )
+
+        table.dropna(
+            subset=["frame_index"],
+            inplace=True
+        )
+
+    for column in [
+        "timestamp", "x", "y", "confidence"
+    ]:
+
+        points[column] = pd.to_numeric(
+            points[column],
+            errors="coerce"
+        )
+
+    points = points.dropna(
+        subset=[
+            "scene_id", "timestamp", "x",
+            "y", "confidence"
+        ]
+    )
+
+    points = points[
+        np.isfinite(
+            points[
+                ["timestamp", "x", "y", "confidence"]
+            ]
+        ).all(axis=1)
+    ].copy()
+
+    points = points.sort_values(
+        ["event_id", "scene_id", "timestamp"]
+    )
+
+    # Retain observation order before removing rows
+    # without valid pitch evidence.
+
+    points["sequence"] = points.groupby(
+        ["event_id", "scene_id"]
+    ).cumcount()
+
+    boxes = {}
+
+    for row in detections.itertuples(index=False):
+
+        key = (
+            row.event_id,
+            int(row.frame_index)
+        )
+
+        # Reject ambiguous duplicate detection rows.
+
+        if key in boxes:
+
+            boxes[key] = None
+
+        else:
+
+            boxes[key] = cv_pitch_box(
+                row.pitch_boxes
+            )
+
+    records = []
+
+    for row in points.itertuples(index=False):
+
+        key = (
+            row.event_id,
+            int(row.frame_index)
+        )
+
+        box = boxes.get(key)
+
+        if box is None:
+            continue
+
+        pc, x1, y1, x2, y2 = box
+
+        # Image-space coordinates relative to the
+        # detected pitch rectangle, NOT a homography.
+
+        u = (row.x - x1) / (x2 - x1)
+        v = (row.y - y1) / (y2 - y1)
+
+        if not np.isfinite([u, v]).all():
+            continue
+
+        records.append({
+            "event_id": row.event_id,
+            "scene_id": row.scene_id,
+            "frame_index": int(row.frame_index),
+            "timestamp": row.timestamp,
+            "sequence": row.sequence,
+            "pitch_relative_x": u,
+            "pitch_relative_y": v,
+            "ball_confidence": row.confidence,
+            "pitch_confidence": pc,
+            "box_x1": x1,
+            "box_y1": y1,
+            "box_x2": x2,
+            "box_y2": y2
+        })
+
+    return pd.DataFrame(records)
+
+
+def cv_pitch_figure(points, bounces):
+
+    import plotly.graph_objects as go
+    import pandas as pd
+    import numpy as np
+
+    fig = go.Figure()
+
+    # Detected bounding-box reference region.
+    # This rectangle is NOT a calibrated pitch map.
+
+    fig.add_shape(
+        type="rect",
+        x0=0, y0=0,
+        x1=1, y1=1,
+        fillcolor="#c7b28b",
+        line=dict(
+            color="#f5e7ca",
+            width=2
+        ),
+        layer="below"
+    )
+
+    points = points.sort_values(
+        "timestamp"
+    )
+
+    x_path = []
+    y_path = []
+
+    previous = None
+
+    for row in points.itertuples(index=False):
+
+        if previous is not None:
+
+            gap = (
+                row.timestamp
+                - previous.timestamp
+            )
+
+            if (
+                row.sequence != previous.sequence + 1
+                or gap > 0.20
+            ):
+
+                # Do not draw invented observations
+                # across missing tracking evidence.
+
+                x_path.append(None)
+                y_path.append(None)
+
+        x_path.append(row.pitch_relative_x)
+        y_path.append(row.pitch_relative_y)
+
+        previous = row
+
+    fig.add_trace(go.Scatter(
+        x=x_path,
+        y=y_path,
+        mode="lines",
+        name="Observed path segments",
+        line=dict(
+            color="#38bdf8",
+            width=3
+        ),
+        connectgaps=False,
+        hoverinfo="skip"
+    ))
+
+    fig.add_trace(go.Scatter(
+        x=points["pitch_relative_x"],
+        y=points["pitch_relative_y"],
+        mode="markers",
+        name="Ball observations",
+        marker=dict(
+            size=10,
+            color=points["ball_confidence"],
+            colorscale="Viridis",
+            cmin=0,
+            cmax=1,
+            showscale=True,
+            colorbar=dict(
+                title="Confidence"
+            ),
+            line=dict(
+                color="white",
+                width=1
+            )
+        ),
+        customdata=points[
+            ["timestamp", "frame_index",
+             "ball_confidence", "pitch_confidence"]
+        ].to_numpy(),
+        hovertemplate=(
+            "Time: %{customdata[0]:.3f}s"
+            "<br>Frame: %{customdata[1]}"
+            "<br>Ball confidence: %{customdata[2]:.3f}"
+            "<br>Pitch confidence: %{customdata[3]:.3f}"
+            "<br>Relative x: %{x:.3f}"
+            "<br>Relative y: %{y:.3f}"
+            "<extra></extra>"
+        )
+    ))
+
+    bounce_x = []
+    bounce_y = []
+
+    required = {
+        "event_id", "frame_index", "x", "y",
+        "pitch_supported"
+    }
+
+    if required.issubset(bounces.columns):
+
+        for row in bounces.itertuples(index=False):
+
+            if str(row.pitch_supported).lower() != "true":
+                continue
+
+            frame = pd.to_numeric(
+                row.frame_index,
+                errors="coerce"
+            )
+
+            match = points[
+                (
+                    points.event_id
+                    == str(row.event_id)
+                )
+                & (points.frame_index == frame)
+            ]
+
+            if len(match) != 1:
+                continue
+
+            box = match.iloc[0]
+
+            try:
+
+                u = (
+                    float(row.x) - box.box_x1
+                ) / (box.box_x2 - box.box_x1)
+
+                v = (
+                    float(row.y) - box.box_y1
+                ) / (box.box_y2 - box.box_y1)
+
+            except (ValueError, TypeError):
+
+                continue
+
+            if np.isfinite([u, v]).all():
+
+                bounce_x.append(u)
+                bounce_y.append(v)
+
+    if bounce_x:
+
+        fig.add_trace(go.Scatter(
+            x=bounce_x,
+            y=bounce_y,
+            mode="markers",
+            name="Bounce candidate",
+            marker=dict(
+                color="#f97316",
+                size=18,
+                symbol="diamond",
+                line=dict(
+                    color="white",
+                    width=2
+                )
+            )
+        ))
+
+    # Do not clip observations outside the pitch box.
+
+    all_x = (
+        [0, 1]
+        + points.pitch_relative_x.tolist()
+        + bounce_x
+    )
+
+    all_y = (
+        [0, 1]
+        + points.pitch_relative_y.tolist()
+        + bounce_y
+    )
+
+    fig.update_xaxes(
+        title="Relative horizontal image coordinate",
+        range=[
+            min(all_x) - 0.10,
+            max(all_x) + 0.10
+        ]
+    )
+
+    fig.update_yaxes(
+        title="Relative vertical image coordinate",
+        range=[
+            max(all_y) + 0.10,
+            min(all_y) - 0.10
+        ]
+    )
+
+    fig.update_layout(
+        template="plotly_dark",
+        title="Pitch-relative ball observations",
+        height=540,
+        plot_bgcolor="#174b35",
+        paper_bgcolor="#101c2a",
+        legend=dict(
+            orientation="h",
+            y=-0.20
+        ),
+        margin=dict(
+            l=45, r=45,
+            t=65, b=100
+        )
+    )
+
+    return fig
+
+
+def cv_physical_pitch_points(root):
+
+    import pandas as pd
+    import numpy as np
+
+    geometry = cv_pitch_read(
+        root,
+        "delivery_analysis/quality_review/"
+        "geometry_estimates.csv"
+    )
+
+    required = {
+        "event_id",
+        "distance_if_contact_m",
+        "lateral_offset_if_contact_m"
+    }
+
+    if not required.issubset(geometry.columns):
+        return pd.DataFrame()
+
+    geometry = geometry.copy()
+
+    x = "lateral_offset_if_contact_m"
+    y = "distance_if_contact_m"
+
+    for column in [x, y]:
+
+        geometry[column] = pd.to_numeric(
+            geometry[column],
+            errors="coerce"
+        )
+
+    geometry = geometry[
+        np.isfinite(geometry[[x, y]]).all(axis=1)
+    ]
+
+    return geometry[
+        geometry[x].between(-1.52, 1.52)
+        & geometry[y].between(0, 20.12)
+    ].copy()
+
+
+def cv_show_pitch_intelligence(root):
+
+    import streamlit as st
+    import plotly.graph_objects as go
+
+    st.subheader("Interactive Pitch Intelligence")
+
+    st.caption(
+        "Review tracked deliveries relative to detected "
+        "pitch regions and available conditional geometry."
+    )
+
+    points = cv_pitch_tracks(root)
+
+    bounces = cv_pitch_read(
+        root,
+        "delivery_analysis/bounce_candidates.csv"
+    )
+
+    if points.empty:
+
+        st.info(
+            "No frame-matched pitch-relative observations "
+            "are available for this analysis."
+        )
+
+    else:
+
+        event = st.selectbox(
+            "Select pitch trajectory",
+            sorted(points.event_id.unique()),
+            key="cv_pitch_event_" + root.name
+        )
+
+        selected = points[
+            points.event_id == event
+        ]
+
+        scene = st.selectbox(
+            "Camera scene",
+            sorted(selected.scene_id.unique()),
+            key="cv_pitch_scene_" + root.name + str(event)
+        )
+
+        selected = selected[
+            selected.scene_id == scene
+        ]
+
+        st.metric(
+            "Pitch-relative observations",
+            len(selected)
+        )
+
+        st.plotly_chart(
+            cv_pitch_figure(selected, bounces),
+            width="stretch",
+            key="cv_pitch_plot_" + root.name
+        )
+
+        st.caption(
+            "The rectangle represents the detected pitch "
+            "bounding box in image space. Perspective, "
+            "camera movement and ball height can affect "
+            "these coordinates. It is not a calibrated "
+            "top-down trajectory or physical measurement."
+        )
+
+        with st.expander("View pitch-relative data"):
+
+            st.dataframe(
+                selected[[
+                    "frame_index",
+                    "timestamp",
+                    "pitch_relative_x",
+                    "pitch_relative_y",
+                    "ball_confidence",
+                    "pitch_confidence"
+                ]],
+                width="stretch",
+                hide_index=True
+            )
+
+    st.divider()
+
+    st.subheader("Conditional top-down pitch map")
+
+    available = cv_physical_pitch_points(root)
+
+    if available.empty:
+
+        st.info(
+            "Physical pitch projection is unavailable: "
+            "reliable calibration or landmark evidence "
+            "was not established for these candidates."
+        )
+
+    else:
+
+        fig = go.Figure()
+
+        fig.add_shape(
+            type="rect",
+            x0=-1.52, y0=0,
+            x1=1.52, y1=20.12,
+            fillcolor="#c7b28b",
+            line=dict(color="white"),
+            layer="below"
+        )
+
+        for crease in [1.22, 18.90]:
+
+            fig.add_shape(
+                type="line",
+                x0=-1.52, x1=1.52,
+                y0=crease, y1=crease,
+                line=dict(color="white", width=2)
+            )
+
+        fig.add_trace(go.Scatter(
+            x=available[
+                "lateral_offset_if_contact_m"
+            ],
+            y=available[
+                "distance_if_contact_m"
+            ],
+            text=available["event_id"],
+            mode="markers+text",
+            textposition="top right",
+            marker=dict(
+                color="#f97316",
+                size=15,
+                symbol="diamond"
+            ),
+            name="Conditional bounce positions"
+        ))
+
+        fig.update_layout(
+            template="plotly_dark",
+            height=580,
+            title="Conditional bounce projections",
+            plot_bgcolor="#174b35",
+            paper_bgcolor="#101c2a"
+        )
+
+        fig.update_xaxes(
+            range=[-2.5, 2.5],
+            title="Conditional lateral offset (m)"
+        )
+
+        fig.update_yaxes(
+            range=[21, -1],
+            title="Conditional distance (m)",
+            scaleanchor="x",
+            scaleratio=1
+        )
+
+        st.plotly_chart(
+            fig,
+            width="stretch",
+            key="cv_conditional_pitch_" + root.name
+        )
+
+        st.warning(
+            "These positions are conditional on the "
+            "existing geometry and ground-contact "
+            "assumptions. They are not verified "
+            "physical measurements."
+        )
+
+    st.divider()
+
+
+
 def show_professional_pitch(root):
 
     import plotly.graph_objects as go
@@ -4266,6 +4947,8 @@ with all_tracks:
 
 
 with measurements:
+
+    cv_show_pitch_intelligence(root)
 
     show_conditional_pitch(root)
 
