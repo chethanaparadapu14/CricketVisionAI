@@ -672,6 +672,37 @@ for video, root, event in cases:
             references[i] for i in indices
         ]
 
+    # Experimental: also inspect intermediate
+    # frames within the observed pre-bounce interval.
+
+    if references:
+
+        original_references = set(references)
+
+        candidates = list(range(
+            min(references),
+            target_id
+        ))
+
+        additional = [
+            n for n in candidates
+            if n not in original_references
+        ]
+
+        if len(additional) > 6:
+
+            indices = np.linspace(
+                0, len(additional)-1, 6
+            ).astype(int)
+
+            additional = [
+                additional[i] for i in indices
+            ]
+
+        references = sorted(
+            original_references | set(additional)
+        )
+
     print("Reference frames:", references)
 
     report = {

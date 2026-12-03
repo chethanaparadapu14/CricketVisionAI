@@ -2503,6 +2503,92 @@ def cv_show_trajectory_quality(root):
         )
 
 
+
+def cv_metric_bounce_count(root):
+
+    import json
+    import numpy as np
+    import pandas as pd
+
+    root = Path(root).resolve()
+
+    folder = root / "conditional_pitch_geometry"
+
+    points = cv_pitch_read(
+        root,
+        "conditional_pitch_geometry/"
+        "conditional_bounce_positions.csv"
+    )
+
+    required = {
+        "event_id",
+        "lateral_m",
+        "distance_m",
+        "accepted_references"
+    }
+
+    if points.empty:
+
+        # Zero only when evaluation completed
+        # without accepted positions.
+        report_path = (
+            folder / "adaptive_geometry_report.json"
+        )
+
+        try:
+
+            if not report_path.resolve().is_relative_to(root):
+                return None
+
+            reports = json.loads(
+                report_path.read_text()
+            )
+
+            if isinstance(reports, list) and all(
+                isinstance(item, dict)
+                and item.get("projection_accepted") is False
+                for item in reports
+            ):
+
+                return 0
+
+        except (OSError, ValueError, TypeError):
+
+            pass
+
+        return None
+
+    if not required.issubset(points.columns):
+
+        return None
+
+    points = points.copy()
+
+    for col in ["lateral_m", "distance_m"]:
+
+        points[col] = pd.to_numeric(
+            points[col], errors="coerce"
+        )
+
+    if (
+        not points.event_id.is_unique
+        or points.event_id.isna().any()
+        or not np.isfinite(
+            points[["lateral_m", "distance_m"]]
+        ).all().all()
+        or not points.lateral_m.between(
+            -1.52, 1.52
+        ).all()
+        or not points.distance_m.between(
+            0, 20.12
+        ).all()
+    ):
+
+        return None
+
+    return int(len(points))
+
+
 def cv_show_metric_heatmap(root, result):
 
     import json
@@ -4828,7 +4914,25 @@ def cv_build_highlight_archive(
 
         is_report = path.name in reports
 
-        if not (is_media or is_report):
+        # Include only approved supplementary
+        # geometry evidence, never raw input.
+        is_metric_evidence = (
+            len(relative.parts) == 2
+            and relative.parts[0] == "conditional_pitch_geometry"
+            and (
+                path.name in {
+                    "conditional_bounce_positions.csv",
+                    "adaptive_geometry_report.json",
+                    "adaptive_pitch_map.png",
+                    "heatmap_validation.json"
+                }
+                or path.name.endswith("_calibration.jpg")
+            )
+        )
+
+        if not (
+            is_media or is_report or is_metric_evidence
+        ):
             continue
 
         total_bytes += path.stat().st_size
@@ -4864,6 +4968,20 @@ def cv_build_highlight_archive(
         if key in result
     }
 
+    summary["conditional_metric_bounce_positions"] = (
+        cv_metric_bounce_count(root)
+    )
+
+    for key in [
+        "conditional_measurements",
+        "verified_physical_measurements",
+        "metric_geometry_status",
+        "calibrated_line_length"
+    ]:
+
+        if key in result:
+            summary[key] = result[key]
+
     summary["verification_notice"] = (
         "Candidate results require visual verification."
     )
@@ -4890,6 +5008,8 @@ def cv_build_highlight_archive(
             "CricketVision AI Analysis Export\n"
             "Open the included video files to view highlights.\n"
             "CSV files contain candidate analysis results.\n"
+            "Metric bounce estimates, when available, "
+            "are included in conditional_pitch_geometry.\n"
             "Visual verification remains necessary.\n"
         )
 
@@ -5315,9 +5435,8 @@ else:
     if hosted:
 
         st.caption(
-            "Hosted demonstration: up to 50 MB "
-            "and 90 seconds of footage. "
-            "Larger videos require local processing."
+            "Online analysis: maximum 50 MB and 90 seconds. "
+            "Use the full local application for longer videos."
         )
 
     else:
@@ -5345,8 +5464,8 @@ else:
     if processing_profile == "Fast CPU OCR (experimental)":
 
         st.caption(
-            "Faster recognition for CPU systems. "
-            "Accuracy may differ from standard OCR."
+            "Optimized for faster scoreboard recognition. "
+            "Recognition accuracy may vary."
         )
 
     else:
@@ -5359,11 +5478,9 @@ else:
 
 
     st.info(
-        "Processing time depends on video duration "
-        "and available computing resources. "
-        "Long videos may take hours on CPU. "
-        "Large uploads are subject to server capacity. "
-        "Use only footage you have permission to process."
+        "Processing time varies with video length "
+        "and computing resources. "
+        "Use footage you have permission to process."
     )
 
 
@@ -5813,6 +5930,11 @@ elif analysis_status == "Wicket candidates found; localization unavailable":
 
 root = Path(result["results_directory"])
 
+result = dict(result)
+result["conditional_metric_bounce_positions"] = (
+    cv_metric_bounce_count(root)
+)
+
 analysis = root / "delivery_analysis"
 
 tracks = root / "phase57_tracking"
@@ -5859,7 +5981,7 @@ metrics = [
     ("Bounce candidates", "bounce_candidates"),
     ("Compatible tracks", "score_compatible_tracks"),
     ("Association conflicts", "score_association_conflicts"),
-    ("Conditional measurements", "conditional_measurements")
+    ("Mapped bounce candidates", "conditional_metric_bounce_positions")
 ]
 
 for start in [0, 4]:
@@ -6254,8 +6376,13 @@ with reports:
             quality / "association_audit.csv"
         ),
         (
-            "Geometry estimates",
+            "Original geometry estimates",
             quality / "geometry_estimates.csv"
+        ),
+        (
+            "Conditional metric bounce coordinates",
+            root / "conditional_pitch_geometry" /
+            "conditional_bounce_positions.csv"
         )
     ]
 
