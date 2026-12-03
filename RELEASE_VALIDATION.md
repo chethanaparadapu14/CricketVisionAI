@@ -93,3 +93,47 @@ not independently measured cloud capacity guarantees.
 Private test footage, generated validation videos, runtime
 checkpoints and access credentials are not part of this release.
 Users should process only footage they have permission to use.
+
+
+## v1.5.1 — Short-video validation correction
+
+The original validator required three supporting
+30-second time windows, which could reject readable
+short videos.
+
+A conservative adaptive fallback now evaluates short
+observation spans of 15 to 60 seconds when temporal
+coverage is the only failed standard validation check.
+
+The fallback requires:
+- At least 95 percent global format agreement.
+- At least 90 percent agreement per adaptive window.
+- Three supporting windows.
+- Sufficient distinct supporting timestamps.
+- No conflicting windows.
+- Existing distinct-score support requirements.
+
+The original validation remains the first recognition
+route. Existing wicket tracking rules and trained
+models remain unchanged.
+
+Fresh validation on a previously rejected 30-second clip:
+- 61 OCR samples processed.
+- 55 scoreboard-positive observations.
+- 51 raw score observations.
+- 97.92 percent score-format agreement.
+- Two wicket candidates.
+- Two localized deliveries.
+- Two candidate trajectories.
+- Twenty ball observations.
+- One pitch-supported bounce candidate.
+- Two context highlights.
+- Four generated video files successfully decoded.
+- Approximately 7.7 minutes of CPU processing.
+
+Historical cached regression: six passed, one deferred.
+Previous cached event records remained unchanged.
+
+These results do not establish independent prediction
+accuracy. Hosted retesting and visual verification
+remain necessary.
