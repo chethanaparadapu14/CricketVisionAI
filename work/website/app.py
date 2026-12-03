@@ -1978,6 +1978,869 @@ def cv_show_pitch_intelligence(root):
 
 
 
+
+
+
+def cv_run_metric_geometry(result, video, job):
+
+    import os
+    import json
+    import hashlib
+    import shutil
+    import tempfile
+    import subprocess
+
+    from pathlib import Path
+
+    root = Path(
+        result["results_directory"]
+    ).resolve()
+
+    job = Path(job).resolve()
+    video = Path(video).resolve()
+
+    if (
+        not root.is_relative_to(job)
+        or not video.is_relative_to(job)
+        or not video.is_file()
+    ):
+
+        return "Metric geometry withheld: invalid source"
+
+    destination = root / "conditional_pitch_geometry"
+
+    if destination.exists():
+
+        return "Metric geometry already evaluated"
+
+    # Require the exact video used by the existing
+    # tracking pipeline. Repaired inputs are withheld.
+
+    integrity_path = root / "video_integrity.json"
+
+    try:
+
+        integrity = json.loads(
+            integrity_path.read_text()
+        )
+
+        if (
+            integrity.get("valid") is not True
+            or integrity.get("repair_applied", False)
+        ):
+
+            return (
+                "Metric geometry withheld: "
+                "source normalization requires review"
+            )
+
+        digest = hashlib.sha256()
+
+        with video.open("rb") as file:
+
+            for block in iter(
+                lambda: file.read(1024 * 1024),
+                b""
+            ):
+
+                digest.update(block)
+
+        if digest.hexdigest() != result.get(
+            "video_sha256"
+        ):
+
+            return "Metric geometry withheld: source mismatch"
+
+    except (OSError, ValueError):
+
+        return "Metric geometry withheld: source unavailable"
+
+    review = cv_pitch_read(
+        root,
+        "delivery_analysis/quality_review/bounce_review.csv"
+    )
+
+    required = {
+        "event_id",
+        "pitch_supported",
+        "eligible_for_geometry_review"
+    }
+
+    if not required.issubset(review.columns):
+
+        return "No eligible metric geometry evidence"
+
+    eligible = review[
+        review.pitch_supported.astype(str)
+            .str.lower().eq("true")
+        &
+        review.eligible_for_geometry_review.astype(str)
+            .str.lower().eq("true")
+    ]
+
+    if eligible.empty:
+
+        return "No eligible metric geometry evidence"
+
+    # Bound supplementary processing on the hosted server.
+
+    hosted = os.environ.get("CV_HOSTED_MODE") == "1"
+
+    if hosted and len(eligible) > 12:
+
+        return (
+            "Metric geometry withheld: "
+            "hosted supplementary processing limit"
+        )
+
+    worker = (
+        Path(CONFIG["backend_script"]).parent /
+        "conditional_pitch_worker.py"
+    )
+
+    if not worker.is_file():
+
+        return "Metric geometry worker unavailable"
+
+    temporary = Path(
+        tempfile.mkdtemp(
+            prefix="metric_geometry_",
+            dir=str(root)
+        )
+    )
+
+    try:
+
+        import sys
+
+        env = os.environ.copy()
+
+        env.update({
+            "OMP_NUM_THREADS": "2",
+            "OPENBLAS_NUM_THREADS": "2",
+            "MPLBACKEND": "Agg"
+        })
+
+        with (temporary / "geometry_log.txt").open(
+            "w", encoding="utf-8"
+        ) as log:
+
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-u",
+                    str(worker),
+                    str(temporary),
+                    str(video),
+                    str(root)
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=env,
+                timeout=180 if hosted else 600
+            )
+
+        if completed.returncode != 0:
+
+            return "Metric geometry evaluation failed"
+
+        report_path = (
+            temporary /
+            "adaptive_geometry_report.json"
+        )
+
+        reports = json.loads(
+            report_path.read_text()
+        )
+
+        if not isinstance(reports, list):
+
+            return "Metric geometry report unavailable"
+
+        accepted = [
+            item for item in reports
+            if item.get("projection_accepted") is True
+        ]
+
+        # Publish completed supplementary outputs only.
+
+        temporary.rename(destination)
+
+        return (
+            f"Metric geometry evaluated: "
+            f"{len(accepted)}/{len(reports)} "
+            "conditional positions"
+        )
+
+    except subprocess.TimeoutExpired:
+
+        return (
+            "Metric geometry time limit reached; "
+            "original analysis preserved"
+        )
+
+    except (OSError, ValueError, RuntimeError):
+
+        return (
+            "Metric geometry unavailable; "
+            "original analysis preserved"
+        )
+
+    finally:
+
+        if temporary.exists():
+
+            shutil.rmtree(temporary)
+
+
+
+
+
+def cv_show_trajectory_quality(root):
+
+    import numpy as np
+    import pandas as pd
+    import plotly.graph_objects as go
+    import streamlit as st
+
+    with st.expander("Confidence-aware trajectory review"):
+
+        points = cv_pitch_read(
+            root,
+            "phase57_tracking/fresh_track_points.csv"
+        )
+
+        required = {
+            "event_id", "scene_id",
+            "frame_index", "timestamp",
+            "x", "y", "confidence"
+        }
+
+        if (
+            points.empty
+            or not required.issubset(points.columns)
+        ):
+
+            st.info("Trajectory observations unavailable.")
+            return
+
+        points = points.copy()
+
+        numeric = [
+            "frame_index", "timestamp",
+            "x", "y", "confidence"
+        ]
+
+        for col in numeric:
+
+            points[col] = pd.to_numeric(
+                points[col], errors="coerce"
+            )
+
+        points = points[
+            np.isfinite(points[numeric]).all(axis=1)
+        ]
+
+        if points.empty:
+
+            st.info("No usable trajectory observations.")
+            return
+
+        event = st.selectbox(
+            "Review delivery",
+            sorted(points.event_id.unique()),
+            key="quality_event_" + root.name
+        )
+
+        selected = points[
+            points.event_id == event
+        ]
+
+        scenes = selected.scene_id.dropna().unique()
+
+        if len(scenes) == 0:
+            return
+
+        scene = st.selectbox(
+            "Review camera scene",
+            sorted(scenes),
+            key="quality_scene_" + root.name
+        )
+
+        selected = selected[
+            selected.scene_id == scene
+        ].sort_values("frame_index").copy()
+
+        if selected.frame_index.duplicated().any():
+
+            st.warning("Ambiguous frame observations.")
+            return
+
+        threshold = 0.45
+
+        selected["uncertain"] = (
+            selected.confidence < threshold
+        )
+
+        bounces = cv_pitch_read(
+            root,
+            "delivery_analysis/bounce_candidates.csv"
+        )
+
+        bounce_frames = set()
+
+        if {
+            "event_id", "frame_index", "pitch_supported"
+        }.issubset(bounces.columns):
+
+            bounce_frames = set(
+                bounces.loc[
+                    (bounces.event_id == event)
+                    & bounces.pitch_supported.astype(str)
+                        .str.lower().eq("true"),
+                    "frame_index"
+                ].astype(int)
+            )
+
+        selected["bounce_candidate"] = (
+            selected.frame_index.isin(bounce_frames)
+        )
+
+        a, b, c = st.columns(3)
+
+        a.metric(
+            "Tracked observations",
+            len(selected)
+        )
+
+        b.metric(
+            "Above review threshold",
+            int((~selected.uncertain).sum())
+        )
+
+        c.metric(
+            "Uncertain observations",
+            int(selected.uncertain.sum())
+        )
+
+        fig = go.Figure()
+
+        rows = list(selected.itertuples())
+
+        # Estimate the normal observation interval.
+        # Never connect across substantial gaps.
+
+        intervals = np.diff(
+            selected.timestamp.to_numpy()
+        )
+
+        intervals = intervals[intervals > 0]
+
+        max_gap = (
+            min(0.15, 1.5 * np.median(intervals))
+            if len(intervals)
+            else 0.15
+        )
+
+        line_x = []
+        line_y = []
+
+        for previous, current in zip(
+            rows[:-1], rows[1:]
+        ):
+
+            gap = (
+                current.timestamp
+                - previous.timestamp
+            )
+
+            if (
+                previous.uncertain
+                or current.uncertain
+                or not 0 < gap <= max_gap
+            ):
+
+                continue
+
+            line_x.extend([
+                previous.x, current.x, None
+            ])
+
+            line_y.extend([
+                previous.y, current.y, None
+            ])
+
+        fig.add_trace(
+            go.Scatter(
+                x=line_x,
+                y=line_y,
+                mode="lines",
+                line=dict(
+                    color="#38bdf8",
+                    width=2
+                ),
+                name="Supported visual connections",
+                connectgaps=False,
+                hoverinfo="skip"
+            )
+        )
+
+        for uncertain, label, colour, symbol in [
+            (
+                False,
+                "Above review threshold",
+                "#38bdf8",
+                "circle"
+            ),
+            (
+                True,
+                "Uncertain observation",
+                "#facc15",
+                "circle-open"
+            )
+        ]:
+
+            group = selected[
+                selected.uncertain == uncertain
+            ]
+
+            fig.add_trace(
+                go.Scatter(
+                    x=group.x,
+                    y=group.y,
+                    mode="markers",
+                    name=label,
+                    marker=dict(
+                        color=colour,
+                        symbol=symbol,
+                        size=10
+                    ),
+                    customdata=group[
+                        [
+                            "frame_index",
+                            "timestamp",
+                            "confidence"
+                        ]
+                    ].to_numpy(),
+                    hovertemplate=(
+                        "Frame: %{customdata[0]:.0f}"
+                        "<br>Time: %{customdata[1]:.3f}s"
+                        "<br>Confidence: %{customdata[2]:.1%}"
+                        "<extra></extra>"
+                    )
+                )
+            )
+
+        bounce = selected[
+            selected.bounce_candidate
+        ]
+
+        if not bounce.empty:
+
+            fig.add_trace(
+                go.Scatter(
+                    x=bounce.x,
+                    y=bounce.y,
+                    mode="markers",
+                    name="Bounce candidate",
+                    marker=dict(
+                        symbol="diamond-open",
+                        color="#f97316",
+                        size=18,
+                        line=dict(width=3)
+                    )
+                )
+            )
+
+        fig.update_layout(
+            template="plotly_dark",
+            height=530,
+            title="Observed ball trajectory — quality review",
+            xaxis_title="Image X (pixels)",
+            yaxis_title="Image Y (pixels)",
+            legend=dict(
+                orientation="h",
+                y=-0.22
+            )
+        )
+
+        fig.update_yaxes(
+            autorange="reversed",
+            scaleanchor="x",
+            scaleratio=1
+        )
+
+        st.plotly_chart(
+            fig,
+            width="stretch",
+            key="trajectory_quality_" + root.name
+        )
+
+        st.caption(
+            "All usable original observations are retained. "
+            "Connections across uncertain points or gaps "
+            "are withheld. No smoothing or interpolation. "
+            "Image-space coordinates are not physical 3D positions."
+        )
+
+        st.caption(
+            "Detector confidence is not measured accuracy. "
+            "The 45% threshold is a provisional review flag."
+        )
+
+        st.dataframe(
+            selected[
+                [
+                    "frame_index",
+                    "timestamp",
+                    "confidence",
+                    "uncertain",
+                    "bounce_candidate"
+                ]
+            ],
+            hide_index=True,
+            width="stretch"
+        )
+
+
+def cv_show_metric_heatmap(root, result):
+
+    import json
+    import numpy as np
+    import pandas as pd
+    import streamlit as st
+
+    root = Path(root)
+
+    folder = root / "conditional_pitch_geometry"
+
+    st.subheader("Automatic Metric Pitch Analytics")
+
+    st.caption(
+        "Ground-plane bounce estimates in metres, "
+        "conditional on camera mapping, orientation "
+        "and candidate ground contact."
+    )
+
+    if result.get("metric_geometry_status"):
+
+        st.caption(
+            result["metric_geometry_status"]
+        )
+
+    st.warning(
+        "Physical airborne trajectory is not established. "
+        "These are conditional bounce estimates, "
+        "not independently verified measurements."
+    )
+
+    points = cv_pitch_read(
+        root,
+        "conditional_pitch_geometry/"
+        "conditional_bounce_positions.csv"
+    )
+
+    required = {
+        "event_id",
+        "lateral_m",
+        "distance_m",
+        "accepted_references"
+    }
+
+    if (
+        points.empty
+        or not required.issubset(points.columns)
+    ):
+
+        st.info(
+            "No supported conditional metric "
+            "bounce locations are available."
+        )
+
+        return
+
+    points = points.copy()
+
+    for name in ["lateral_m", "distance_m"]:
+
+        points[name] = pd.to_numeric(
+            points[name], errors="coerce"
+        )
+
+    if (
+        not points.event_id.is_unique
+        or not np.isfinite(
+            points[["lateral_m", "distance_m"]]
+        ).all().all()
+        or not points.lateral_m.between(
+            -1.52, 1.52
+        ).all()
+        or not points.distance_m.between(
+            0, 20.12
+        ).all()
+    ):
+
+        st.warning(
+            "Metric geometry failed consistency checks."
+        )
+
+        return
+
+    st.metric(
+        "Conditional metric bounce positions",
+        len(points)
+    )
+
+
+    import plotly.graph_objects as go
+
+    def style_pitch(fig, title):
+
+        fig.add_shape(
+            type="rect",
+            x0=-1.52,
+            x1=1.52,
+            y0=0,
+            y1=20.12,
+            fillcolor="#c7b28b",
+            line=dict(color="#ffffff", width=1),
+            layer="below"
+        )
+
+        for y in [0, 1.22, 18.90, 20.12]:
+
+            fig.add_shape(
+                type="line",
+                x0=-1.52,
+                x1=1.52,
+                y0=y,
+                y1=y,
+                line=dict(
+                    color="white",
+                    width=2
+                )
+            )
+
+        for y in [1.22, 18.90]:
+
+            for x in [-1.32, 1.32]:
+
+                fig.add_shape(
+                    type="line",
+                    x0=x,
+                    x1=x,
+                    y0=y-0.5,
+                    y1=y+0.5,
+                    line=dict(
+                        color="white",
+                        width=2
+                    )
+                )
+
+        for y in [0, 20.12]:
+
+            for x in [-0.114, 0, 0.114]:
+
+                fig.add_shape(
+                    type="circle",
+                    x0=x-0.045,
+                    x1=x+0.045,
+                    y0=y-0.045,
+                    y1=y+0.045,
+                    fillcolor="#563b22",
+                    line=dict(color="#563b22")
+                )
+
+        fig.update_layout(
+            title=title,
+            template="plotly_dark",
+            height=650,
+            paper_bgcolor="#111b17",
+            plot_bgcolor="#174b35",
+            margin=dict(
+                l=55, r=55,
+                t=65, b=55
+            ),
+            showlegend=False
+        )
+
+        fig.update_xaxes(
+            title="Lateral offset (m)",
+            range=[-3, 3],
+            showgrid=False,
+            zeroline=False,
+            constrain="domain"
+        )
+
+        fig.update_yaxes(
+            title="Distance from far stumps (m)",
+            range=[21.12, -1],
+            scaleanchor="x",
+            scaleratio=1,
+            showgrid=False,
+            zeroline=False
+        )
+
+        return fig
+
+    bounce_tab, count_tab = st.tabs([
+        "Bounce locations",
+        "Physical pitch heatmap"
+    ])
+
+    with bounce_tab:
+
+        fig = go.Figure()
+
+        fig.add_trace(
+            go.Scatter(
+                x=points.lateral_m,
+                y=points.distance_m,
+                mode="markers",
+                customdata=points[
+                    ["event_id", "accepted_references"]
+                ].to_numpy(),
+                marker=dict(
+                    color="#fb923c",
+                    size=13,
+                    symbol="diamond",
+                    line=dict(
+                        color="white",
+                        width=1.5
+                    )
+                ),
+                hovertemplate=(
+                    "Delivery: %{customdata[0]}"
+                    "<br>Lateral: %{x:.3f} m"
+                    "<br>Distance: %{y:.3f} m"
+                    "<br>Supporting references: "
+                    "%{customdata[1]}"
+                    "<extra>Conditional estimate</extra>"
+                )
+            )
+        )
+
+        style_pitch(
+            fig,
+            "Conditional Metric Bounce Locations"
+        )
+
+        st.plotly_chart(
+            fig,
+            width="stretch",
+            key="metric_locations_" + root.name
+        )
+
+    with count_tab:
+
+        counts, xe, ye = np.histogram2d(
+            points.lateral_m,
+            points.distance_m,
+            bins=[
+                np.linspace(-1.52, 1.52, 9),
+                np.linspace(0, 20.12, 21)
+            ]
+        )
+
+        assert int(counts.sum()) == len(points)
+
+        st.caption(
+            f"{len(points)} distinct bounce candidates | "
+            f"{int((counts > 0).sum())} occupied cells | "
+            "8 x 20 pitch grid"
+        )
+
+        if len(points) >= 2:
+
+            z = counts.T.astype(float)
+
+            z[z == 0] = np.nan
+
+            fig = go.Figure()
+
+            fig.add_trace(
+                go.Heatmap(
+                    x=(xe[:-1] + xe[1:])/2,
+                    y=(ye[:-1] + ye[1:])/2,
+                    z=z,
+                    colorscale="YlOrRd",
+                    zmin=0,
+                    zmax=max(1, float(counts.max())),
+                    zsmooth=False,
+                    hoverongaps=False,
+                    colorbar=dict(
+                        title="Count",
+                        dtick=1
+                    ),
+                    hovertemplate=(
+                        "Lateral cell centre: %{x:.2f} m"
+                        "<br>Distance cell centre: %{y:.2f} m"
+                        "<br>Candidate count: %{z:.0f}"
+                        "<extra></extra>"
+                    )
+                )
+            )
+
+            style_pitch(
+                fig,
+                "Conditional Bounce Count Heatmap"
+            )
+
+            st.plotly_chart(
+                fig,
+                width="stretch",
+                key="metric_counts_" + root.name
+            )
+
+        else:
+
+            st.info(
+                "Only one mapped bounce candidate. "
+                "See the individual bounce location."
+            )
+
+    preview = folder / "adaptive_pitch_map.png"
+
+    if preview.is_file():
+
+        with st.expander("Original calibration evidence"):
+
+            st.image(
+                str(preview),
+                width="stretch"
+            )
+
+    st.dataframe(
+        points,
+        width="stretch",
+        hide_index=True
+    )
+
+    if len(points) < 10:
+
+        st.info(
+            "Small sample: interpret this as a "
+            "descriptive bounce-count visualization, "
+            "not an established bowling pattern."
+        )
+
+    st.caption(
+        "Negative lateral coordinates refer to the "
+        "project's assumed pitch orientation, not "
+        "automatically established off-side or leg-side."
+    )
+
+    st.download_button(
+        "Download conditional metric bounce coordinates",
+        points.to_csv(index=False),
+        file_name="conditional_bounce_positions.csv",
+        mime="text/csv",
+        key="metric_bounce_" + root.name
+    )
+
+    st.divider()
+
+
 def show_professional_pitch(root):
 
     import plotly.graph_objects as go
@@ -4669,6 +5532,16 @@ else:
                         )
                     )
 
+                    progress.write("Evaluating metric pitch geometry")
+                    try:
+                        new_result["metric_geometry_status"] = (
+                            cv_run_metric_geometry(new_result, video, job)
+                        )
+                    except Exception:
+                        new_result["metric_geometry_status"] = (
+                            "Metric geometry unavailable; original analysis preserved"
+                        )
+
                 st.session_state[
                     "new_result"
                 ] = new_result
@@ -5156,6 +6029,8 @@ with delivery:
 
 with all_tracks:
 
+    cv_show_trajectory_quality(root)
+
     show_all_trajectories(
         root,
         events
@@ -5223,6 +6098,8 @@ with measurements:
 # ----------------------------------------------------------
 
 with heatmaps:
+    cv_show_metric_heatmap(root, result)
+
     show_heatmap_analytics(root, events)
 
     st.divider()
