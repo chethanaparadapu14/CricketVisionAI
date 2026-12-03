@@ -1544,6 +1544,222 @@ def cv_pitch_figure(points, bounces):
         )
     )
 
+
+    # Professional schematic pitch markings.
+    # These are decorative reference markings,
+    # not automatically detected physical landmarks.
+
+    for crease in [0.06, 0.12, 0.88, 0.94]:
+
+        fig.add_shape(
+            type="line",
+            x0=0.02,
+            x1=0.98,
+            y0=crease,
+            y1=crease,
+            line=dict(
+                color="#fff8e7",
+                width=2
+            ),
+            layer="below"
+        )
+
+    # Return crease reference markings.
+
+    for x in [0.12, 0.88]:
+
+        for start, end in [
+            (0.015, 0.12),
+            (0.88, 0.985)
+        ]:
+
+            fig.add_shape(
+                type="line",
+                x0=x,
+                x1=x,
+                y0=start,
+                y1=end,
+                line=dict(
+                    color="#fff8e7",
+                    width=1.5
+                ),
+                layer="below"
+            )
+
+    # Three schematic stumps at each pitch end.
+
+    for x in [0.46, 0.50, 0.54]:
+
+        for start, end in [
+            (0.025, 0.06),
+            (0.94, 0.975)
+        ]:
+
+            fig.add_shape(
+                type="line",
+                x0=x,
+                x1=x,
+                y0=start,
+                y1=end,
+                line=dict(
+                    color="#725032",
+                    width=4
+                ),
+                layer="below"
+            )
+
+    # First and final observed positions.
+    # Never label these as release or wicket impact.
+
+    if not points.empty:
+
+        first = points.iloc[0]
+        last = points.iloc[-1]
+
+        for point, name, color, symbol in [
+            (
+                first,
+                "First observation",
+                "#22c55e",
+                "circle-open"
+            ),
+            (
+                last,
+                "Final observation",
+                "#ef4444",
+                "circle-open"
+            )
+        ]:
+
+            fig.add_trace(go.Scatter(
+                x=[point.pitch_relative_x],
+                y=[point.pitch_relative_y],
+                mode="markers",
+                name=name,
+                marker=dict(
+                    color=color,
+                    size=20,
+                    symbol=symbol,
+                    line=dict(
+                        color=color,
+                        width=3
+                    )
+                ),
+                customdata=[[point.timestamp]],
+                hovertemplate=(
+                    name
+                    + "<br>Time: %{customdata[0]:.3f}s"
+                    + "<extra></extra>"
+                )
+            ))
+
+    # Direction arrows use only existing connected
+    # observations. Never cross a missing-data gap.
+
+    segments = []
+
+    for i in range(1, len(x_path)):
+
+        values = [
+            x_path[i-1], y_path[i-1],
+            x_path[i], y_path[i]
+        ]
+
+        if any(v is None for v in values):
+            continue
+
+        x0, y0, x1, y1 = values
+
+        length = np.hypot(
+            0.38 * (x1 - x0),
+            y1 - y0
+        )
+
+        if length >= 0.045:
+
+            segments.append((
+                length, x0, y0, x1, y1
+            ))
+
+    for _, x0, y0, x1, y1 in sorted(
+        segments,
+        reverse=True
+    )[:3]:
+
+        fig.add_annotation(
+            x=x0 + 0.82 * (x1 - x0),
+            y=y0 + 0.82 * (y1 - y0),
+            ax=x0 + 0.30 * (x1 - x0),
+            ay=y0 + 0.30 * (y1 - y0),
+            xref="x",
+            yref="y",
+            axref="x",
+            ayref="y",
+            text="",
+            showarrow=True,
+            arrowhead=3,
+            arrowsize=1.2,
+            arrowwidth=2,
+            arrowcolor="#38bdf8"
+        )
+
+    # Portrait pitch presentation.
+    # Changes screen proportions, not source coordinates.
+
+    fig.update_xaxes(
+        title="Pitch-relative horizontal coordinate",
+        scaleanchor="y",
+        scaleratio=0.60,
+        constrain="domain",
+        showgrid=False,
+        zeroline=False,
+        showline=False
+    )
+
+    fig.update_yaxes(
+        title="Pitch-relative vertical coordinate",
+        constrain="domain",
+        showgrid=False,
+        zeroline=False,
+        showline=False
+    )
+
+    fig.update_layout(
+        height=850,
+        width=680,
+        plot_bgcolor="#174b35",
+        paper_bgcolor="#101c2a",
+        hovermode="closest",
+        legend=dict(
+            orientation="h",
+            x=0.5,
+            xanchor="center",
+            y=-0.15
+        ),
+        margin=dict(
+            l=65,
+            r=65,
+            t=100,
+            b=125
+        )
+    )
+
+    fig.add_annotation(
+        x=0.5,
+        y=1.035,
+        xref="paper",
+        yref="paper",
+        text=(
+            "Schematic pitch reference — "
+            "not physically calibrated"
+        ),
+        showarrow=False,
+        font=dict(
+            size=12,
+            color="#cbd5e1"
+        )
+    )
+
     return fig
 
 

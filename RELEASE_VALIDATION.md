@@ -179,3 +179,30 @@ No additional inference, model retraining or
 backend recognition changes were required.
 
 Live v1.6 visualization verification remains pending.
+
+
+## v1.7 — Professional Pitch Trajectory View
+
+Presentation enhancements:
+- Schematic cricket pitch, creases and stumps.
+- Ball movement direction arrows.
+- First and final observation markers.
+- Existing bounce markers and confidence scale.
+- Original observed coordinates preserved.
+
+Validation:
+- Five real trajectory charts tested.
+- 54 pitch-relative observations preserved.
+- Three bounce candidate markers preserved.
+- Original four trained models unchanged.
+- Core recognition and tracking backend unchanged.
+
+The pitch markings are schematic references.
+The visualization is not a physically calibrated
+trajectory or Hawk-Eye reconstruction.
+
+First and final observations do not establish
+release or wicket impact locations.
+
+Independent prediction accuracy, physical calibration
+and live v1.7 verification remain outstanding.
