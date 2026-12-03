@@ -368,8 +368,38 @@ def analyze_video(video_path, base, output_dir):
 
     stage("STAGE 3 - WICKET IDENTIFICATION")
 
-    event_result = identify_wicket_candidates(
-        records
+    from score_semantics import recognize_combined_scoreboard
+
+    event_result, score_selection_audit = (
+        recognize_combined_scoreboard(records)
+    )
+
+    (results_dir / "score_selection_audit.json").write_text(
+        json.dumps(
+            score_selection_audit,
+            indent=2,
+            default=str
+        )
+    )
+
+    innings_candidates = event_result.get(
+        "innings", {}
+    ).get("candidates_df")
+
+    chase_audit = (
+        innings_candidates.attrs.get(
+            "chase_corroboration_audit", []
+        )
+        if innings_candidates is not None
+        else []
+    )
+
+    (results_dir / "innings_chase_audit.json").write_text(
+        json.dumps(
+            chase_audit,
+            indent=2,
+            default=str
+        )
     )
 
     primary_consensus = event_result.get("format", {})

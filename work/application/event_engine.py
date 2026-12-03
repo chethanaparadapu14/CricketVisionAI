@@ -167,7 +167,7 @@ def cv_duration_aware_consensus(records):
     return adaptive
 
 
-def identify_wicket_candidates(records):
+def identify_wicket_candidates(records, *, allow_chase_corroboration=False):
 
     records = sorted(
         records,
@@ -188,7 +188,11 @@ def identify_wicket_candidates(records):
 
     innings = infer_innings_boundaries(
         records,
-        score_format
+        score_format,
+        allow_chase_corroboration=(
+            allow_chase_corroboration
+            and score_format == "R-W"
+        )
     )
 
     boundaries = innings["proposed_boundaries"]

@@ -70,8 +70,9 @@ def _dominant_label(rows):
 
 def propose_from_states(stable_scores, records, *, lookahead=60.,
                         evidence_window=45., min_run_drop=25,
-                        max_reset_runs=40, max_reset_wickets=2):
+                        max_reset_runs=40, max_reset_wickets=2, allow_chase_corroboration=False):
     """Return candidate table; use only supported candidates for later review."""
+    chase_audit = []
     states = sorted(stable_scores, key=lambda s: s['timestamp'])
     evidence = []
     for r in sorted(records, key=lambda r: r['timestamp']):
@@ -124,6 +125,17 @@ def propose_from_states(stable_scores, records, *, lookahead=60.,
         swap = bool(before and after and before.split(' v ')[::-1] == after.split(' v ') and before != after)
         persistent = len(distinct) >= 3 and last_time-t >= 5
         corroborated = target_support >= 2 or terminal_support or swap
+        if (
+            allow_chase_corroboration
+            and not corroborated
+            and persistent
+            and not old_return
+        ):
+            corroborated = chase_corroboration(
+                records, p, pr, pw, t, r, w,
+                future, lookahead, chase_audit
+            )
+
         supported = persistent and corroborated and not old_return
         status = 'Supported candidate' if supported else ('Possible replay' if old_return else 'Review required')
         rows.append(dict(timestamp=t, previous_timestamp=p, score_before=f'{pr}-{pw}', score_after=f'{r}-{w}',
@@ -136,7 +148,9 @@ def propose_from_states(stable_scores, records, *, lookahead=60.,
             last_review = None
         else:
             last_review = t
-    return pd.DataFrame(rows, columns=COLUMNS)
+    result = pd.DataFrame(rows, columns=COLUMNS)
+    result.attrs["chase_corroboration_audit"] = chase_audit
+    return result
 
 
 def infer_innings_boundaries(records, score_format, **kwargs):
@@ -151,3 +165,118 @@ def infer_innings_boundaries(records, score_format, **kwargs):
             'proposed_boundaries': supported.timestamp.tolist(),
             'status': 'Review required' if not candidates.empty and (candidates.status != 'Supported candidate').any()
                       else ('Supported candidates available' if not supported.empty else 'No supported transition observed')}
+
+
+import re
+import ast
+from collections import Counter
+
+CHASE = re.compile('\\b([A-Z][A-Z ]{1,35}?)\\s+(?:NEED|NEEDS|REQUIRE|REQUIRES)\\s+(\\d{1,3})\\s+RUNS?\\s+(?:OFF|FROM|IN)\\s+(\\d{1,3})\\s+BALLS?\\b')
+
+def tokens(record):
+    return [str(x).strip().upper() for x in record.get('ocr_text', [])]
+
+def team_score(record):
+    raw = str(record.get('raw_score') or '')
+    match = re.fullmatch('\\s*(\\d{1,3})\\s*[-/–—]\\s*(\\d{1,2})\\s*', raw)
+    if not match:
+        return None
+    runs, wickets = map(int, match.groups())
+    if wickets > 10:
+        return None
+    score = f'{runs}\\s*[-/–—]\\s*{wickets}'
+    texts = tokens(record)
+    teams = set()
+    for index, text in enumerate(texts):
+        attached = re.fullmatch(f'([A-Z]{{2,4}})\\s*{score}', text)
+        if attached:
+            teams.add(attached.group(1))
+        if re.fullmatch('[A-Z]{2,4}', text) and index + 1 < len(texts) and re.fullmatch(score, texts[index + 1]):
+            teams.add(text)
+    if len(teams) != 1:
+        return None
+    return (next(iter(teams)), runs, wickets)
+
+def chase_observation(record):
+    identity = team_score(record)
+    if identity is None:
+        return None
+    team, runs, wickets = identity
+    matches = set()
+    for text in tokens(record):
+        for match in CHASE.finditer(text):
+            name = match.group(1).replace(' ', '')
+            if not name.startswith(team):
+                continue
+            needed = int(match.group(2))
+            balls = int(match.group(3))
+            if needed <= 0 or not 0 <= balls <= 300:
+                continue
+            matches.add((needed, balls))
+    if len(matches) != 1:
+        return None
+    needed, balls = next(iter(matches))
+    return {'timestamp': float(record['timestamp']), 'team': team, 'runs': runs, 'wickets': wickets, 'runs_needed': needed, 'balls_remaining': balls, 'derived_target': runs + needed}
+
+def chase_corroboration(records, p, pr, pw, t, r, w, future, lookahead, audit):
+
+    def reject(reason):
+        audit.append({'timestamp': t, 'accepted': False, 'reason': reason})
+        return False
+    before = []
+    for row in records:
+        ts = float(row['timestamp'])
+        if p - 30 <= ts < t:
+            identity = team_score(row)
+            if identity is not None:
+                before.append(identity[0])
+    counts = Counter(before)
+    if not counts:
+        return reject('Missing previous batting team')
+    previous_team, count = counts.most_common(1)[0]
+    if count < 3 or count / len(before) < 0.8:
+        return reject('Uncertain previous batting team')
+    observations = []
+    for row in records:
+        ts = float(row['timestamp'])
+        if t <= ts <= t + lookahead:
+            evidence = chase_observation(row)
+            if evidence is not None:
+                observations.append(evidence)
+    if len(observations) < 8:
+        return reject('Insufficient chase evidence')
+    hypotheses = Counter(((x['team'], x['derived_target']) for x in observations))
+    (team, target), support = hypotheses.most_common(1)[0]
+    if support / len(observations) < 0.9:
+        return reject('Conflicting chase targets')
+    if team == previous_team:
+        return reject('Batting-team change not supported')
+    if target - (pr + 1) not in (0, 1):
+        return reject('Target inconsistent with previous total')
+    matching = sorted([x for x in observations if x['team'] == team and x['derived_target'] == target], key=lambda x: x['timestamp'])
+    early = [x for x in matching if x['timestamp'] <= t + 10 and x['runs'] == r and (x['wickets'] == w)]
+    if len(early) < 3:
+        return reject('No repeated early chase evidence')
+    distinct_runs = len({x['runs'] for x in matching})
+    if distinct_runs < 3:
+        return reject('Insufficient distinct score states')
+    if matching[-1]['timestamp'] - matching[0]['timestamp'] < 5:
+        return reject('Chase evidence not persistent')
+    if any((x['balls_remaining'] > y['balls_remaining'] for y, x in zip(matching, matching[1:]))):
+        return reject('Inconsistent remaining-ball progression')
+    explicit = []
+    for row in records:
+        ts = float(row['timestamp'])
+        if t <= ts <= t + lookahead:
+            value = _target(tokens(row))
+            if value is not None:
+                explicit.append(value)
+    explicit_support = explicit.count(target)
+    if explicit_support < 2:
+        return reject('No repeated explicit target')
+    if explicit_support / len(explicit) < 0.9:
+        return reject('Conflicting explicit targets')
+    if any((int(state['runs']) == pr and int(state['wickets']) == pw for state in future)):
+        return reject('Previous score returned')
+    audit.append({'timestamp': t, 'accepted': True, 'previous_team': previous_team, 'new_team': team, 'previous_stable_runs': pr, 'derived_target': target, 'unobserved_run_gap': target - (pr + 1), 'chase_support': support, 'distinct_run_states': distinct_runs, 'early_support': len(early), 'explicit_target_support': explicit_support, 'reason': 'Consistent chase and batting-team change'})
+    return True
