@@ -5046,11 +5046,11 @@ def cv_hosted_video_check(video):
 
     video = Path(video)
 
-    if video.stat().st_size > 50 * 1024**2:
+    if video.stat().st_size > 256 * 1024**2:
 
         return (
             "This hosted environment currently "
-            "supports uploads up to 50 MB. "
+            "supports uploads up to 256 MB. "
             "Use the local application for larger videos."
         )
 
@@ -5116,11 +5116,11 @@ def cv_hosted_video_check(video):
 
             return "Video duration could not be established."
 
-        if max(durations) > 90.5:
+        if max(durations) > 1800.5:
 
             return (
                 "Hosted analysis currently supports "
-                "videos up to 90 seconds. "
+                "videos up to 30 minutes. "
                 "Use a shorter clip or the local application."
             )
 
@@ -5425,7 +5425,7 @@ else:
         "Choose a cricket video",
         type=["mp4", "mov", "avi", "mkv"],
         max_upload_size=(
-            50 if hosted else 1024
+            256 if hosted else 1024
         )
     )
 
@@ -5435,7 +5435,7 @@ else:
     if hosted:
 
         st.caption(
-            "Online analysis: maximum 50 MB and 90 seconds. "
+            "Online analysis: maximum 256 MB and 30 minutes. "
             "Use the full local application for longer videos."
         )
 
@@ -5574,7 +5574,7 @@ else:
                     env,
                     logfile,
                     live_log,
-                    timeout_seconds=1500 if hosted else None
+                    timeout_seconds=3600 if hosted else None
                 )
                 
                 if exit_code == 124:
