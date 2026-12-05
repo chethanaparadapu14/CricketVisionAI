@@ -1,71 +1,13 @@
-# Python runtime files
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.ipynb_checkpoints/
-.venv/
-venv/
 
-# Credentials and local secrets
+private_data/
+node_modules/
+dist/
+__pycache__/
+*.pyc
 .env
 .env.*
-!.env.example
-.streamlit/secrets.toml
-credentials.json
 *.pem
 *.key
-*.p12
-
-# Trained models and serialized artifacts
-*.pt
-*.pth
-*.joblib
-*.pkl
-*.pickle
-*.onnx
-*.safetensors
-*.ckpt
-
-# Private video and image assets
-*.mp4
-*.avi
-*.mov
-*.mkv
-*.webm
-*.jpg
-*.jpeg
-*.png
-*.gif
-*.webp
-*.wav
-*.mp3
-
-# Generated runtime data
-work/input_cache/
-work/application_runs/
-work/website_runs/
-work/phase*/
-work/website/config.json
 *.log
-*.zip
-
-# Operating system files
-.DS_Store
-Thumbs.db
-
-# Permit only the four authorized trained models.
-benchmark/models/*
-
-!benchmark/models/scorecard/
-!benchmark/models/ball/
-!benchmark/models/pitch/
-
-benchmark/models/scorecard/*
-benchmark/models/ball/*
-benchmark/models/pitch/*
-
-!benchmark/models/scorecard/best.pt
-!benchmark/models/ball/best.pt
-!benchmark/models/pitch/best.pt
-!work/application/bowling_phase_model.joblib
-
+.venv/
+venv/

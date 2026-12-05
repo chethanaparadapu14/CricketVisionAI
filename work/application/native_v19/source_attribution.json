@@ -1,0 +1,18 @@
+{
+  "reference_repository": "Cricket-Analytics-Studio",
+  "reference_commit": "dc0458ac422617f115a4c4951faccc810fad1e17",
+  "integration_base_commit": "4aee2bb8c9629d821f53fe7579f4619fc49a4aa7",
+  "reference_modules": [
+    "cricket_upstream_stage_v1.py",
+    "cricket_native_evidence_v1.py",
+    "cricket_trajectory_stage_v2.py",
+    "scoreboard_pipeline.py"
+  ],
+  "new_integration_components": [
+    "automatic_phase_selector.py",
+    "native_worker.py",
+    "advanced_tracking_engine.py"
+  ],
+  "status": "Experimental local team integration",
+  "publication_permission_review_required": true
+}

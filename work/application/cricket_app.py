@@ -133,6 +133,62 @@ def analyze_video(video_path, base, output_dir):
                 "evidence": {}
             }
 
+        # Phase 115: Publish unified analytical results.
+
+        if result.get("status") == "Candidate analysis complete":
+
+            try:
+
+                from unified_results import publish_unified_results
+
+                unified_path, unified_payload = publish_unified_results(
+                    result,
+                    results_dir
+                )
+
+                result["unified_results"] = {
+
+                    "status": "Published",
+
+                    "schema_version": unified_payload["schema_version"],
+
+                    "path": unified_path.name
+
+                }
+
+                print(
+                    "UNIFIED ANALYTICAL RESULTS: PUBLISHED",
+                    flush=True
+                )
+
+            except Exception as publication_error:
+
+                result["unified_results"] = {
+
+                    "status": "Unavailable",
+
+                    "error": str(publication_error)
+
+                }
+
+                print(
+
+                    "Unified publication warning:",
+
+                    publication_error,
+
+                    flush=True
+
+                )
+
+        else:
+
+            result["unified_results"] = {
+
+                "status": "Not applicable"
+
+            }
+
         (OUTPUT / "application_result.json").write_text(
             json.dumps(result, indent=2),
             encoding="utf-8"
@@ -686,6 +742,13 @@ def analyze_video(video_path, base, output_dir):
         delivery["plan"],
         tracking
     )
+
+    import os as _native_engine_os
+    if _native_engine_os.environ.get("CV_NATIVE_V19") == "1":
+        from advanced_tracking_engine import run_advanced_tracking
+        print('ADVANCED NATIVE TRACKING V1.9', flush=True)
+        run_advanced_tracking(BASE, results_dir, refined, local_video)
+
 
     print("\nAUTOMATIC TRACK RECOVERY")
 
