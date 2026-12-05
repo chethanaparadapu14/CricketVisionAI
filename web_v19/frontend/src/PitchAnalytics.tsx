@@ -16,6 +16,10 @@ type Result = {
   positions?: Position[];
   reason?: string;
   source_sha256?: string;
+  calibration_cases?: number;
+  advanced_candidate_deliveries?: number;
+  heatmap_available?: boolean;
+  diagnostics?: {event_id: string; bounce_frame?: number; accepted_references: number; reason: string}[];
 };
 
 type Dataset = {
@@ -138,7 +142,8 @@ export default function PitchAnalytics({
       ? result.positions ?? []
       : [];
 
-  const ready = result.status === 'completed';
+  const ready = result.status === 'completed' && result.source_sha256 === sha;
+  const heatmapReady = ready && result.heatmap_available === true && positions.length >= 2;
 
   const x = (metres: number) =>
     100 + (metres + 1.52) / 3.04 * 100;
@@ -277,7 +282,7 @@ export default function PitchAnalytics({
         </div>
 
         <button
-          disabled={!ready}
+          disabled={!ready || positions.length === 0}
           onClick={downloadCoordinates}
         >
           <Download size={15}/> Pitch coordinates CSV
@@ -289,12 +294,11 @@ export default function PitchAnalytics({
 
         <strong>Calibration: {result.status}</strong>
 
-        {!ready && (
-          <p>
-            {result.reason ??
-              'Recovering conditional pitch coordinates.'}
-          </p>
+        {(!ready || result.reason) && (
+          <p>{result.reason ?? 'Recovering conditional pitch coordinates.'}</p>
         )}
+        {ready && <p>Calibration cases: {result.calibration_cases ?? '—'} · Advanced candidate deliveries: {result.advanced_candidate_deliveries ?? '—'} · Heatmap: {heatmapReady ? 'Available (conditional)' : 'Unavailable'}</p>}
+        {ready && result.diagnostics?.map((item,index) => <p key={`${item.event_id}-${index}`} className="fine-print">{item.event_id} · {item.reason} · {item.accepted_references} accepted references</p>)}
 
         {result.status === 'failed' && (
           <button onClick={() => setRetry(n => n + 1)}>
@@ -359,7 +363,7 @@ export default function PitchAnalytics({
 
             {pitchBase()}
 
-            {positions.length >= 2 &&
+            {heatmapReady &&
               bins.map((count, index) =>
 
                 count > 0 ? (
@@ -384,7 +388,7 @@ export default function PitchAnalytics({
               )
             }
 
-            {positions.length < 2 && (
+            {!heatmapReady && (
               <>
                 <rect x="49" y="172" width="202"
                   height="54" rx="6" fill="#10202c"/>

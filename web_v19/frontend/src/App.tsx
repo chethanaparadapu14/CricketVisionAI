@@ -1,4 +1,6 @@
 import PitchTrajectory from "./PitchTrajectory";
+import BenchmarkDemo from "./BenchmarkDemo";
+import { phaseColor, consecutive, shortGapLink, trackQuality } from "./trajectoryQuality";
 import AnalysisHistory from "./AnalysisHistory";
 import PitchAnalytics from './PitchAnalytics';
 import AdvancedAnalytics from './AdvancedAnalytics';
@@ -40,8 +42,7 @@ import type {
   Analysis,
   Capabilities,
   Delivery,
-  Job,
-  Point
+  Job
 } from './types';
 
 const activeStates = [
@@ -88,6 +89,9 @@ function VideoLab({
 
   const [time, setTime] = useState(0);
   const [overlay, setOverlay] = useState(true);
+  const [showLinks, setShowLinks] = useState(false);
+  const replayEnd = useRef<number | null>(null);
+  const [replayError, setReplayError] = useState('');
   const [metadataReady, setMetadataReady] =
     useState(false);
 
@@ -110,6 +114,8 @@ function VideoLab({
 
   const bounces =
     event?.advanced?.provisional_bounces ?? [];
+  const bounceFrame = event?.advanced?.top_provisional_bounce_frame;
+  const quality = trackQuality(trajectory);
 
   const coordinatesSupported =
     event?.advanced?.coordinate_system
@@ -128,7 +134,12 @@ function VideoLab({
     const update = () => {
 
       if (video.current) {
-        setTime(video.current.currentTime);
+        const v = video.current;
+        if (replayEnd.current !== null && v.currentTime >= replayEnd.current) {
+          v.pause();
+          replayEnd.current = null;
+        }
+        setTime(v.currentTime);
       }
 
       frame = requestAnimationFrame(update);
@@ -150,7 +161,15 @@ function VideoLab({
 
   }, [event?.event_id, metadataReady]);
 
+  useEffect(() => {
+    replayEnd.current = null;
+    setShowLinks(false);
+    setReplayError('');
+    if (video.current) video.current.playbackRate = 1;
+  }, [event?.event_id, jobId]);
+
   function seek(seconds: number) {
+    replayEnd.current = null;
 
     if (
       video.current
@@ -159,6 +178,22 @@ function VideoLab({
       video.current.currentTime =
         Math.max(0, seconds);
     }
+  }
+
+  async function replayTrack(speed: number) {
+    const v = video.current;
+    if (!v || !trajectory.length || !metadataReady) return;
+    setReplayError('');
+    const start = trajectory[0].time;
+    const last = trajectory[trajectory.length - 1].time;
+    const end = Math.min(v.duration, last + 0.15);
+    if (!Number.isFinite(end) || end <= start) return;
+    v.pause();
+    v.currentTime = start;
+    v.playbackRate = speed;
+    replayEnd.current = end;
+    try { await v.play(); }
+    catch { replayEnd.current = null; setReplayError('Replay could not start. Use the video controls.'); }
   }
 
   const insideDelivery = event
@@ -180,24 +215,16 @@ function VideoLab({
       ? recent
       : undefined;
 
-  const segments: Point[][] = [];
-
-  for (const point of visiblePoints) {
-
-    const segment = segments[segments.length - 1];
-
-    const previous = segment?.[segment.length - 1];
-
-    if (
-      !segment
-      || !previous
-      || point.time - previous.time > 0.15
-    ) {
-      segments.push([point]);
-    } else {
-      segment.push(point);
-    }
-  }
+  // Each adjacent observation pair is independent: a phase change alone
+  // must not remove a real consecutive-frame connection.
+  const links = visiblePoints.slice(1).flatMap((point, index) => {
+    const previous = visiblePoints[index];
+    const observed = consecutive(previous, point);
+    const candidateFrames = bounces.map(b => b.candidate_frame);
+    if (typeof bounceFrame === 'number') candidateFrames.push(bounceFrame);
+    return observed || (showLinks && shortGapLink(previous, point, fps, width, height, candidateFrames))
+      ? [{previous, point, observed}] : [];
+  });
 
   const showOverlay =
     overlay
@@ -271,19 +298,11 @@ function VideoLab({
             aria-hidden="true"
           >
 
-            {segments.map((segment, index) => (
-              <polyline
-                key={index}
-                points={segment.map(
-                  p => `${p.x},${p.y}`
-                ).join(' ')}
-                fill="none"
-                stroke="#50f1c1"
-                strokeWidth={Math.max(2, width / 380)}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                opacity="0.9"
-              />
+            {links.map(({previous, point, observed}, index) => (
+              <line key={index} x1={previous.x} y1={previous.y} x2={point.x} y2={point.y}
+                stroke={phaseColor(point.frame, bounceFrame)}
+                strokeWidth={Math.max(2, width / 380)} strokeLinecap="round"
+                strokeDasharray={observed ? undefined : "8 6"} opacity={observed ? 0.9 : 0.7}/>
             ))}
 
             {visiblePoints.map((point, index) => (
@@ -292,7 +311,7 @@ function VideoLab({
                 cx={point.x}
                 cy={point.y}
                 r={Math.max(2, width / 450)}
-                fill="#50f1c1"
+                fill={phaseColor(point.frame, bounceFrame)}
               />
             ))}
 
@@ -302,7 +321,7 @@ function VideoLab({
                 cy={currentPoint.y}
                 r={Math.max(5, width / 180)}
                 fill="#ffffff"
-                stroke="#50f1c1"
+                stroke={phaseColor(currentPoint.frame, bounceFrame)}
                 strokeWidth="3"
               />
             )}
@@ -319,7 +338,7 @@ function VideoLab({
                   cx={bounce.x}
                   cy={bounce.y}
                   r={Math.max(9, width / 100)}
-                  stroke="#ffbe55"
+                  stroke="#ff8a63"
                   strokeWidth="3"
                   strokeDasharray="5 3"
                   fill="none"
@@ -371,9 +390,13 @@ function VideoLab({
 
       {event && (
         <div className="delivery-controls">
+          <button disabled={!metadataReady || !trajectory.length} onClick={() => void replayTrack(1)}>Replay tracked interval</button>
+          <button disabled={!metadataReady || !trajectory.length} onClick={() => void replayTrack(0.5)}>Slow-motion replay (0.5×)</button>
+          <label className="toggle"><input type="checkbox" checked={showLinks} onChange={e => setShowLinks(e.target.checked)}/> Estimated short-gap links (same camera view only)</label>
+          {replayError && <span role="status">{replayError}</span>}
 
           <span>
-            {trajectory.length} trajectory observations
+            {quality.observed} observations · {quality.missing} missing frames within track span
           </span>
 
           {bounces.map((bounce, index) => (
@@ -397,9 +420,11 @@ function VideoLab({
       )}
 
       <p className="fine-print">
-        Green: recorded tracking observations.
-        Amber: provisional bounce candidates.
-        Gaps are not interpolated into detections.
+        Green: observations up to the selected bounce candidate (or all observations if none).
+        Gold: observations after the candidate. Orange rings: provisional candidates.
+        Solid lines connect consecutive observed frames. Optional dashed links are estimates
+        across at most two missing frames; camera continuity is not automatically verified.
+        Enable them only after checking the camera view. They do not change analytical results.
         Physical contact requires independent validation.
       </p>
 
@@ -841,6 +866,8 @@ export default function App() {
           </div>
         )}
 
+        <BenchmarkDemo />
+
         <section id="upload" className="panel">
 
           <div className="section-heading">
@@ -853,6 +880,12 @@ export default function App() {
             <UploadCloud size={24}/>
           </div>
 
+          <div className="cv-runtime-strip">
+            <span>Available processing device: <strong>{capabilities?.processing_device ?? 'Checking / unavailable'}</strong></span>
+            <span>Progress: actual reported stages, not estimated percentages</span>
+            {capabilities?.public_max_duration_seconds != null && <span>Public duration limit: {capabilities.public_max_duration_seconds / 60} min</span>}
+            <span>Short clips recommended for live CPU demos.</span>
+          </div>
           <div
             className={
               dragging
@@ -936,7 +969,8 @@ export default function App() {
                 <strong>Job: {job.status}</strong>
                 <p>
                   {job.current_stage
-                    || 'Awaiting processing-stage update'}
+                    || (job.status === 'completed' ? 'Analysis completed' : 'Awaiting processing-stage update')}
+                  {job.processing_device && ` · Inference: ${job.processing_device}`}
                 </p>
                 <small>{job.job_id}</small>
               </div>
@@ -960,7 +994,7 @@ export default function App() {
               <strong>
                 {resultJob
                   ? 'Live analysis results'
-                  : 'Saved analytical results'}
+                  : 'Precomputed saved analysis (not live inference)'}
               </strong>
               <span>
                 {analysis.source.video || 'Source video'}
@@ -968,6 +1002,7 @@ export default function App() {
               <span>
                 {analysis.analysis_status
                   || 'Analysis loaded'}
+                {analysis.advanced_engine?.device && ` · Advanced tracking: ${analysis.advanced_engine.device}`}
               </span>
             </div>
 

@@ -1,5 +1,6 @@
 
 import { useEffect, useRef, useState } from "react";
+import { phaseColor, consecutive, shortGapLink, trackQuality, BEFORE, AFTER } from "./trajectoryQuality";
 
 type Data = Record<string, unknown>;
 
@@ -81,6 +82,7 @@ export default function PitchTrajectory(props: Data) {
   const [chosen, setChosen] = useState("");
   const [frameIndex, setFrameIndex] = useState(-1);
   const [fullTrack, setFullTrack] = useState(false);
+  const [showLinks, setShowLinks] = useState(false);
   const [ready, setReady] = useState(false);
   const [videoError, setVideoError] = useState(false);
 
@@ -106,6 +108,9 @@ export default function PitchTrajectory(props: Data) {
     advanced.top_provisional_bounce_frame
   );
 
+  const candidateFrames = (Array.isArray(advanced.provisional_bounces)
+    ? advanced.provisional_bounces.map(p => number(object(p).candidate_frame)) : [])
+    .concat(bounceFrame);
   const bounceIndex = track.findIndex(
     point => point.frame === bounceFrame
   );
@@ -164,8 +169,9 @@ export default function PitchTrajectory(props: Data) {
   useEffect(() => {
 
     setFrameIndex(-1);
+    setShowLinks(false);
 
-  }, [eventId]);
+  }, [eventId, source.sha256]);
 
   useEffect(() => {
 
@@ -207,6 +213,7 @@ export default function PitchTrajectory(props: Data) {
     point => point.frame === bounceFrame
   );
 
+  const quality = trackQuality(track);
   const radius = Math.max(3, width * 0.003);
 
   const markerVisible = marker && visible.some(
@@ -269,6 +276,11 @@ export default function PitchTrajectory(props: Data) {
             }
           />
           {" "}Show complete observed track
+        </label>
+        <label>
+          <input type="checkbox" checked={showLinks}
+            onChange={e => setShowLinks(e.target.checked)}/>
+          {" "}Show estimated short-gap links (same camera view only)
         </label>
 
       </div>
@@ -343,11 +355,9 @@ export default function PitchTrajectory(props: Data) {
 
               const previous = visible[i - 1];
 
-              // Do not bridge missing tracking frames.
-              if (
-                point.frame - previous.frame > 1 ||
-                point.frame <= previous.frame
-              ) return null;
+              const observed = consecutive(previous, point);
+              if (!observed && !(showLinks && shortGapLink(previous, point,
+                number(source.fps), width, height, candidateFrames))) return null;
 
               return (
                 <line
@@ -356,11 +366,11 @@ export default function PitchTrajectory(props: Data) {
                   y1={previous.y}
                   x2={point.x}
                   y2={point.y}
-                  stroke="#72ffd1"
-                  strokeWidth={radius * 0.65}
-                  strokeDasharray={
-                    `${radius * 2} ${radius}`
-                  }
+                  stroke={phaseColor(point.frame, bounceFrame)}
+                  strokeWidth={radius * 0.8}
+                  strokeDasharray={observed ? undefined : `${radius * 1.6} ${radius * 1.3}`}
+                  opacity={observed ? 1 : 0.75}
+                  strokeLinecap="round"
                 />
               );
             })}
@@ -371,7 +381,7 @@ export default function PitchTrajectory(props: Data) {
                 cx={point.x}
                 cy={point.y}
                 r={radius}
-                fill="#72ffd1"
+                fill={phaseColor(point.frame, bounceFrame)}
                 stroke="#09291e"
                 strokeWidth={1}
               />
@@ -394,7 +404,7 @@ export default function PitchTrajectory(props: Data) {
               r={radius * 1.8}
               stroke="white"
               strokeWidth={radius * 0.5}
-              fill="#23d89d"
+              fill={phaseColor(selectedPoint.frame, bounceFrame)}
             />
 
           </svg>
@@ -471,8 +481,14 @@ export default function PitchTrajectory(props: Data) {
           Time: {target.toFixed(3)} s
           {" · "}X: {selectedPoint.x.toFixed(1)} px
           {" · "}Y: {selectedPoint.y.toFixed(1)} px
-          {" · "}Observations: {track.length}
+          {" · "}Observations: {quality.observed}
         </p>
+        <div className="cv-quality-grid">
+          <div><strong>{quality.coverage.toFixed(1)}%</strong><small>Observed frame-span coverage</small></div>
+          <div><strong>{quality.missing}</strong><small>Missing frames within span</small></div>
+          <div><strong>{quality.confidence === null ? '—' : quality.confidence.toFixed(3)}</strong><small>Mean detector confidence (not accuracy)</small></div>
+          <div><strong>{Number.isFinite(selectedPoint.confidence) ? selectedPoint.confidence!.toFixed(3) : '—'}</strong><small>Selected observation confidence</small></div>
+        </div>
 
         <div style={{
           display: "flex",
@@ -480,9 +496,10 @@ export default function PitchTrajectory(props: Data) {
           flexWrap: "wrap",
           fontSize: 13
         }}>
-          <span style={{ color: "#72ffd1" }}>
-            ● Observed image coordinates
+          <span style={{ color: BEFORE }}>
+            ● {marker ? 'Observed up to bounce candidate' : 'Observed image coordinates'}
           </span>
+          {marker && <span style={{ color: AFTER }}>● Observed after bounce candidate</span>}
 
           <span style={{ color: "#ff8a63" }}>
             ○ Provisional bounce candidate
@@ -497,8 +514,11 @@ export default function PitchTrajectory(props: Data) {
           Image-space visualization only.
           Points from different frames are displayed
           over one reference frame. Camera movement
-          or cuts may affect alignment. Dashed lines
+          or cuts may affect alignment. Solid segments
           connect consecutive observed frames only.
+          Optional dashed links are visual estimates across at most two missing frames;
+          they do not create detections. Camera continuity is not automatically checked;
+          enable links only after inspecting the same camera view.
           This is not a calibrated 3D reconstruction
           or verification of physical ground contact.
         </small>

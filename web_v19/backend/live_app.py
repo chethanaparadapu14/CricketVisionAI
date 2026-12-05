@@ -315,6 +315,16 @@ def create_live_app(
     # UPLOAD ENDPOINT
     # --------------------------------------------------------
 
+    from functools import lru_cache
+
+    @lru_cache(maxsize=1)
+    def processing_device():
+        try:
+            import torch
+            return "CUDA GPU" if torch.cuda.is_available() else "CPU"
+        except Exception:
+            return "Unavailable"
+
     @app.get("/api/jobs/capabilities")
     def capabilities():
 
@@ -328,7 +338,10 @@ def create_live_app(
 
             "upload_format": "raw MP4 request body",
 
-            "progress_type": "actual processing stages"
+            "progress_type": "actual processing stages",
+            "processing_device": processing_device(),
+            **({"public_max_duration_seconds": float(os.environ.get("CV_PUBLIC_MAX_DURATION", "300"))}
+               if os.environ.get("CV_PUBLIC_LIMITS") == "1" else {})
 
         }
 
@@ -498,6 +511,7 @@ def create_live_app(
         job = get_job(job_id)
 
         stage = None
+        device = None
 
         log_path = (
             job_root(job_id) / "execution.log"
@@ -526,6 +540,9 @@ def create_live_app(
 
             if stages:
                 stage = stages[-1]
+            devices = re.findall(r"(?m)^Inference device:\s*(cpu|cuda(?::[0-9]+)?)\s*$", text)
+            if devices:
+                device = devices[-1]
 
         return {
 
@@ -535,7 +552,8 @@ def create_live_app(
 
                 **job,
 
-                "current_stage": stage
+                "current_stage": stage,
+                "processing_device": device
 
             }.items()
 

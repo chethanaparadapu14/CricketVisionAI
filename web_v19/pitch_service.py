@@ -180,9 +180,29 @@ def read_positions(directory, payload):
                 "Far end is batting end"
         })
 
+    # Expose actual rejection evidence without relaxing geometry checks.
+    mapped_ids = {item["event_id"] for item in result}
+    diagnostics = []
+    for item in report:
+        event_id = item.get("event_id")
+        if event_id not in valid_events or event_id in mapped_ids:
+            continue
+        accepted = sum(a.get("accepted") is True for a in item.get("attempts", []))
+        reason = item.get("reason") or (
+            "Fewer than two accepted reference frames" if accepted < 2
+            else "Projection did not meet publication checks"
+        )
+        diagnostics.append({"event_id": event_id, "bounce_frame": item.get("bounce_frame"),
+                            "accepted_references": accepted, "reason": str(reason)})
+    advanced_candidate_deliveries = sum(bool((event.get("advanced") or {}).get("provisional_bounces"))
+                                        for event in payload["events"])
+
     return {
         "status": "completed",
         "positions": result,
+        "advanced_candidate_deliveries": advanced_candidate_deliveries,
+        "diagnostics": diagnostics,
+        "reason": ("No candidate met the existing legacy geometry publication checks" if not result else None),
         "calibration_cases": len(report),
         "calibration_verified": False,
         "ground_contact_verified": False,

@@ -1,5 +1,6 @@
 
 import { useRef, useState } from 'react';
+import { consecutive } from './trajectoryQuality';
 import { Download, Target, Activity } from 'lucide-react';
 
 type Point = {
@@ -199,8 +200,7 @@ export default function AdvancedAnalytics({
       if (
         !segment ||
         !last ||
-        point.time - last.time >
-          Math.max(0.15, fps > 0 ? 2 / fps : 0.15)
+        !consecutive(last, point)
       ) {
         segments.push([point]);
       } else {

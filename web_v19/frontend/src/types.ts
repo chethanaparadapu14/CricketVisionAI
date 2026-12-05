@@ -35,6 +35,7 @@ export interface Delivery {
     provisional_bounces?: Bounce[];
     rejected_bounces?: Bounce[];
     physical_contact_verified?: boolean;
+    top_provisional_bounce_frame?: number | null;
     coordinate_system?: string;
     source_start_frame?: number;
     source_end_frame_exclusive?: number;
@@ -51,6 +52,7 @@ export interface Analysis {
     width: number;
     height: number;
   };
+  advanced_engine?: { device?: string | null };
   scoreboard?: {
     wicket_candidates?: number;
     format?: string;
@@ -80,6 +82,8 @@ export interface Capabilities {
   maximum_parallel_jobs: number;
   upload_format: string;
   progress_type: string;
+  processing_device?: string;
+  public_max_duration_seconds?: number;
 }
 
 export interface Job {
@@ -87,5 +91,6 @@ export interface Job {
   status: string;
   results_available?: boolean;
   current_stage?: string | null;
+  processing_device?: string | null;
   error?: string;
 }
