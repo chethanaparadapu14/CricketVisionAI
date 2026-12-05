@@ -1,3 +1,5 @@
+import PitchTrajectory from "./PitchTrajectory";
+import AnalysisHistory from "./AnalysisHistory";
 import PitchAnalytics from './PitchAnalytics';
 import AdvancedAnalytics from './AdvancedAnalytics';
 import {
@@ -769,6 +771,8 @@ export default function App() {
       </aside>
 
       <main className="workspace" id="overview">
+<AnalysisHistory />
+
 
         <header className="topbar">
           <div className="eyebrow">
@@ -1169,7 +1173,10 @@ export default function App() {
                   GEOMETRY INTELLIGENCE
                 </div>
 
-                <AdvancedAnalytics analysis={analysis} selected={selected} jobId={resultJob}/>
+                <>
+<AdvancedAnalytics analysis={analysis} selected={selected} jobId={resultJob}/>
+<PitchTrajectory analysis={analysis} selected={selected} jobId={resultJob}/>
+</>
 <PitchAnalytics analysis={analysis} jobId={resultJob}/>
 <h2>Advanced engine geometry status</h2>
 

@@ -1,0 +1,11 @@
+.git
+private_data
+runtime_data
+node_modules
+**/node_modules
+**/__pycache__
+web_v19/frontend/dist
+.env
+*.mp4
+*.sqlite3
+*.log

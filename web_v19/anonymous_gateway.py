@@ -150,6 +150,9 @@ sessions = PersistentMap("sessions")
 
 owners = PersistentMap("owners")
 
+analysis_metadata = PersistentMap("analysis_metadata")
+
+
 uploads = PersistentUploadQueue()
 
 session_uploads = PersistentMap("session_uploads")
@@ -274,6 +277,127 @@ async def gateway(path: str, request: Request):
                 "Cross-origin request denied", 403
             )
 
+
+    if path == "api/history" and request.method == "GET":
+
+        entries = []
+
+        for job_id, owner in owners.items():
+
+            if owner != sid:
+                continue
+
+            metadata = analysis_metadata.get(job_id, {})
+
+            entries.append({
+                "job_id": job_id,
+                "filename": metadata.get(
+                    "filename", "Analysis " + job_id[:8]
+                ),
+                "created_at": metadata.get("created_at", 0),
+                "upload_bytes": metadata.get("upload_bytes", 0)
+            })
+
+        entries.sort(
+            key=lambda item: item["created_at"],
+            reverse=True
+        )
+
+        entries = entries[:50]
+
+        async with httpx.AsyncClient(
+            timeout=10,
+            trust_env=False
+        ) as client:
+
+            async def get_status(item):
+
+                try:
+
+                    response = await client.get(
+                        BASE + "/api/jobs/" + item["job_id"]
+                    )
+
+                    if response.status_code == 200:
+
+                        payload = response.json()
+
+                        item["status"] = payload.get(
+                            "status", "unknown"
+                        )
+
+                        item["current_stage"] = payload.get(
+                            "current_stage"
+                        )
+
+                        item["results_available"] = payload.get(
+                            "results_available", False
+                        )
+
+                    else:
+
+                        item["status"] = "unavailable"
+                        item["results_available"] = False
+
+                except httpx.HTTPError:
+
+                    item["status"] = "unavailable"
+                    item["results_available"] = False
+
+                return item
+
+            entries = await asyncio.gather(
+                *(get_status(item) for item in entries)
+            )
+
+        return JSONResponse(
+            {"analyses": entries},
+            headers={"Cache-Control": "no-store"}
+        )
+
+    removal = re.fullmatch(
+        r"api/history/([a-f0-9]{32})/remove",
+        path
+    )
+
+    if removal and request.method == "POST":
+
+        job_id = removal.group(1)
+
+        if owners.get(job_id) != sid:
+
+            return error("Analysis not found", 404)
+
+        async with httpx.AsyncClient(
+            timeout=10,
+            trust_env=False
+        ) as client:
+
+            response = await client.get(
+                BASE + "/api/jobs/" + job_id
+            )
+
+        if response.status_code != 200:
+
+            return error("Analysis unavailable", 409)
+
+        if response.json().get("status") in {
+            "uploading", "queued", "running"
+        }:
+
+            return error(
+                "Cannot remove an active analysis", 409
+            )
+
+        # Revoke browser access without deleting backend files.
+        # Physical data cleanup is a separate retention task.
+
+        owners.pop(job_id, None)
+        analysis_metadata.pop(job_id, None)
+
+        return JSONResponse({"removed": True})
+
+
     if path == "api/results":
 
         return JSONResponse(empty_results())
@@ -388,6 +512,27 @@ async def gateway(path: str, request: Request):
                 job_id = payload["job_id"]
 
                 owners[job_id] = sid
+
+                from urllib.parse import unquote
+
+                filename = unquote(
+                    request.headers.get("x-cv-filename", "")
+                )
+
+                filename = filename.replace(chr(92), "/")
+                filename = filename.split("/")[-1]
+                filename = "".join(
+                    c for c in filename if c.isprintable()
+                )[:120]
+
+                analysis_metadata[job_id] = {
+                    "filename": filename or (
+                        "Analysis " + job_id[:8]
+                    ),
+                    "created_at": time.time(),
+                    "upload_bytes": size
+                }
+
 
                 uploads.append(now)
 
@@ -548,3 +693,14 @@ async def gateway(path: str, request: Request):
         )
 
     return response
+
+# Public deployment resource safeguards.
+
+import os as _cv_os
+
+if _cv_os.environ.get("CV_PUBLIC_LIMITS") == "1":
+
+    from web_v19.public_limits import PublicLimits
+
+    app = PublicLimits(app)
+

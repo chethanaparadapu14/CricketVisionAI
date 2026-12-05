@@ -11,3 +11,11 @@ __pycache__/
 *.log
 .venv/
 venv/
+
+# Generated deployment data
+runtime_data/
+private_data/
+.venv/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

@@ -103,7 +103,7 @@ def create_live_app(
 
             "PYTHONNOUSERSITE": "1",
 
-            "CV_OCR_PROFILE": "standard",
+            "CV_OCR_PROFILE": os.environ.get("CV_OCR_PROFILE", "auto"),
 
             "CV_NATIVE_V19": "1",
 
@@ -122,7 +122,7 @@ def create_live_app(
 
         })
 
-        command = [
+        command = (["timeout", "--kill-after=15s", str(int(os.environ.get("CV_PUBLIC_TIMEOUT_SECONDS", "4500"))) + "s"] + [
 
             sys.executable,
 
@@ -138,7 +138,23 @@ def create_live_app(
 
             str(output)
 
-        ]
+        ] if os.environ.get("CV_PUBLIC_LIMITS") == "1" else [
+
+            sys.executable,
+
+            "-B",
+
+            "-u",
+
+            str(backend_script),
+
+            str(root / "input.mp4"),
+
+            str(model_base),
+
+            str(output)
+
+        ])
 
         try:
 

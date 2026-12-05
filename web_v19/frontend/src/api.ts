@@ -52,6 +52,7 @@ export const api = {
     request<Job>('/jobs', {
       method: 'POST',
       headers: {
+        "X-CV-Filename": (typeof File !== "undefined" && file instanceof File ? encodeURIComponent(file.name) : ""),
         'Content-Type': 'video/mp4'
       },
       body: file

@@ -1,4 +1,9 @@
 
+
+if __name__ == "__main__":
+    from ocr_runtime_profile import configure_ocr_profile
+    configure_ocr_profile()
+
 import sys
 import json
 import time

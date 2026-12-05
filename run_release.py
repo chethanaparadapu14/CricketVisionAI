@@ -114,7 +114,7 @@ env.update({
     ),
     "CV_MODEL_BASE": str(ROOT / "benchmark"),
     "CV_NATIVE_V19": "1",
-    "CV_OCR_PROFILE": "standard",
+    "CV_OCR_PROFILE": os.environ.get("CV_OCR_PROFILE", "auto"),
     "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK": "True",
     "PYTHONDONTWRITEBYTECODE": "1",
     "PYTHONNOUSERSITE": "1",
