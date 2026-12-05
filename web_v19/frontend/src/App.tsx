@@ -762,7 +762,7 @@ export default function App() {
 
         <div className="sidebar-footer">
           <span>RESEARCH EDITION</span>
-          <strong>CricketVision AI · V1.9</strong>
+          <strong>CricketVision AI · V2.0 RC2</strong>
           <small>Evidence-based cricket analysis</small>
         </div>
 
@@ -1274,7 +1274,7 @@ export default function App() {
 
         <footer>
           CricketVision AI · Research analytics platform
-          · V1.9
+          · V2.0 RC2
         </footer>
 
       </main>

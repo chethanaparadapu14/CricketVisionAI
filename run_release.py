@@ -40,6 +40,7 @@ api_port = int(os.environ.get("CV_API_PORT", "8000"))
 pitch_port = int(os.environ.get("CV_PITCH_PORT", "8001"))
 report_port = int(os.environ.get("CV_REPORT_PORT", "8002"))
 frontend_port = int(os.environ.get("CV_FRONTEND_PORT", "5173"))
+public_port = int(os.environ.get("CV_PUBLIC_PORT", "5180"))
 
 
 DATA = Path(args.data_dir).resolve()
@@ -58,6 +59,7 @@ required = [
     WEB / "backend/release_app.py",
     WEB / "pitch_service.py",
     WEB / "report_service.py",
+    WEB / "anonymous_gateway.py",
     FRONTEND / "dist/index.html",
     DATA / "saved_video.mp4",
     DATA / "saved_results/unified_results.json"
@@ -178,7 +180,7 @@ pitch_env["CV_PITCH_SERVICE_CONFIG"] = str(
 
 # Do not start duplicate services.
 
-for port in [api_port, pitch_port, report_port, frontend_port]:
+for port in [api_port, pitch_port, report_port, frontend_port, public_port]:
 
     with socket.socket() as sock:
 
@@ -364,8 +366,24 @@ try:
 
             assert response.status == 200
 
+    
+    launch(
+        "public_gateway",
+        uvicorn("anonymous_gateway:app", public_port),
+        WEB,
+        {
+            **cpu_env,
+            "CV_FRONTEND_PORT": str(frontend_port),
+            "CV_PUBLIC_STATE": str(
+                DATA / "anonymous_sessions.sqlite3"
+            )
+        },
+        f"http://127.0.0.1:{public_port}/"
+    )
+
     print("\nCRICKETVISION AI: READY")
-    print(f"Website: http://127.0.0.1:{frontend_port}")
+
+    print(f"Public gateway: http://127.0.0.1:{public_port}")
     print("Press Ctrl+C to stop.")
 
     while True:
