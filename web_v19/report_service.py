@@ -122,6 +122,40 @@ def safe_cell(value):
     return value
 
 
+def image_bounce_samples(data):
+    """One uniquely selected, observed candidate per delivery; never physical geometry."""
+    width, height = data["source"]["width"], data["source"]["height"]
+    def finite(v):
+        return type(v) in (int, float) and math.isfinite(v)
+    if not (finite(width) and finite(height) and width > 0 and height > 0):
+        return []
+    from collections import Counter
+    counts = Counter(e["event_id"] for e in data["events"])
+    samples = []
+    for event in data["events"]:
+        eid = event["event_id"]
+        advanced = event.get("advanced") or {}
+        frame = advanced.get("top_provisional_bounce_frame")
+        if counts[eid] != 1 or not finite(frame) or frame < 0 or int(frame) != frame:
+            continue
+        candidates = [p for p in advanced.get("provisional_bounces") or [] if p.get("candidate_frame") == frame]
+        observed = [p for p in advanced.get("trajectory") or [] if p.get("frame") == frame]
+        if len(candidates) != 1 or len(observed) != 1:
+            continue
+        x, y = candidates[0].get("x"), candidates[0].get("y")
+        px, py = observed[0].get("x"), observed[0].get("y")
+        if not all(finite(v) for v in (x,y,px,py)) or not (0 <= x < width and 0 <= y < height) or math.hypot(x-px,y-py)>2:
+            continue
+        samples.append((eid, int(frame), x, y, math.floor(x/width*16), math.floor(y/height*9)))
+    return samples
+
+
+def image_bounce_bins(data):
+    from collections import Counter
+    counts = Counter((p[4],p[5]) for p in image_bounce_samples(data))
+    return [(col,row,count) for (col,row),count in sorted(counts.items(),key=lambda item:item[0][1]*16+item[0][0])]
+
+
 def make_tables(data, pitch):
 
     trajectory = []
@@ -197,6 +231,8 @@ def make_tables(data, pitch):
         ["fps", data["source"]["fps"]],
         ["pitch_status", pitch.get("status")],
         ["mapped_deliveries", len(positions)],
+        ["image_space_selected_candidates", len(image_bounce_samples(data))],
+        ["image_space_heatmap_limitation", "Mixed camera views; not calibrated pitch coordinates; ground contact unverified"],
         ["pitch_orientation", "Far end assumed batting end"],
         ["physical_calibration_verified", False],
         ["physical_ground_contact_verified", False]
@@ -213,6 +249,10 @@ def make_tables(data, pitch):
     ]
 
     return {
+        "Image bounce bins": (
+            ["column_1_based", "row_1_based", "candidate_count", "coordinate_system"],
+            [[col+1, row+1, count, "normalized_source_image"] for col,row,count in image_bounce_bins(data)]
+        ),
         "Metadata": (
             ["metric", "value"], metadata
         ),
@@ -555,6 +595,27 @@ def make_visuals(data, pitch):
 
     figures.append(("conditional_heatmap.png", fig))
 
+    # Image-space distribution is separate from conditional ground-plane analytics.
+    fig = new_figure("Image-space bounce candidate heatmap")
+    ax = fig.add_subplot(111)
+    samples = image_bounce_samples(data)
+    counts = np.zeros((9,16), dtype=int)
+    for col,row,count in image_bounce_bins(data):
+        counts[row,col] = count
+    if samples:
+        heat = ax.pcolormesh(np.linspace(0,100,17), np.linspace(0,100,10),
+            np.ma.masked_equal(counts,0), cmap="YlOrRd", vmin=0, vmax=max(1,counts.max()), shading="flat")
+        fig.colorbar(heat, ax=ax, label="Selected candidate count")
+        for col,row,count in image_bounce_bins(data):
+            ax.text((col+.5)*100/16,(row+.5)*100/9,str(count),ha="center",va="center",fontsize=10)
+    else:
+        ax.text(50,50,"No eligible selected observations",ha="center")
+    ax.set(xlim=(0,100),ylim=(100,0),xlabel="Horizontal frame coordinate (%)",ylabel="Vertical frame coordinate (%)")
+    ax.set_aspect(9/16)
+    ax.set_title(f"{len(samples)} selected candidates | 16 x 9 count bins")
+    fig.text(.5,.045,"Mixed camera views are not aligned. Not a physical pitch map or verified ground contact.\nRaw counts; no smoothing. Small samples are not representative.",ha="center",fontsize=9)
+    fig.subplots_adjust(bottom=.16,top=.86)
+    figures.append(("image_space_bounce_heatmap.png",fig))
     return figures
 
 

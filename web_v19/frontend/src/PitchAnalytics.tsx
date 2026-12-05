@@ -1,6 +1,10 @@
 
 import { useEffect, useState } from 'react';
 import { Download, Crosshair } from 'lucide-react';
+import type { Analysis } from './types';
+import ImageBounceHeatmap from './ImageBounceHeatmap';
+import AssistedPitchHeatmap from './AssistedPitchHeatmap';
+import { ReferencePitchMap } from './ProfessionalPitchMap';
 
 type Position = {
   event_id: string;
@@ -22,19 +26,16 @@ type Result = {
   diagnostics?: {event_id: string; bounce_frame?: number; accepted_references: number; reason: string}[];
 };
 
-type Dataset = {
-  source: { sha256: string };
-};
 
 export default function PitchAnalytics({
   analysis,
   jobId
 }: {
-  analysis: unknown;
+  analysis: Analysis;
   jobId?: string;
 }) {
 
-  const sha = (analysis as Dataset).source.sha256;
+  const sha = analysis.source.sha256 ?? '';
 
   const key = jobId ?? 'saved';
 
@@ -356,7 +357,7 @@ export default function PitchAnalytics({
 
         <div className="aa-card">
 
-          <h3>Bowling heatmap</h3>
+          <h3>Conditional physical bowling heatmap</h3>
 
           <svg viewBox="0 0 300 400"
             className="cv-pitch-svg">
@@ -438,6 +439,10 @@ export default function PitchAnalytics({
 
         </div>
       ))}
+
+      <ImageBounceHeatmap analysis={analysis}/>
+      <ReferencePitchMap analysis={analysis}/>
+      <AssistedPitchHeatmap key={`${key}-${sha}`} analysis={analysis} jobId={jobId}/>
 
       <p className="cv-pitch-note">
         *Far end assumed to be batting end.

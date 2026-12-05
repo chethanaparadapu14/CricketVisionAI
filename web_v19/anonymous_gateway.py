@@ -550,7 +550,7 @@ async def gateway(path: str, request: Request):
         r"api/jobs/([a-f0-9]{32})"
         r"(?:/(?:results|video|export|deliveries"
         r"(?:/[A-Za-z0-9_-]+"
-        r"(?:/context|/trajectory)?)?))?",
+        r"(?:/context|/trajectory|/bounce-frame)?)?))?",
         path
     )
 

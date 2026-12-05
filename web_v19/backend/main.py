@@ -121,9 +121,25 @@ def create_app(results_dir, source_video):
     @app.get("/api/deliveries/{event_id}/trajectory")
     def trajectory(event_id: str):
 
+        from web_v19.backend.camera_trajectory import make_trail
+
         event = get_delivery(event_id)
 
-        return event["advanced"]
+        source = load_results()["source"]
+
+        aligned = make_trail(
+            video,
+            event,
+            int(source["width"]),
+            int(source["height"])
+        )
+
+        return {**event["advanced"], **aligned}
+
+    @app.get("/api/deliveries/{event_id}/bounce-frame")
+    def bounce_frame(event_id: str):
+        from web_v19.backend.assisted_frame import selected_bounce_frame
+        return selected_bounce_frame(load_results(), video, event_id)
 
     @app.get("/api/deliveries/{event_id}/context")
     def context_video(event_id: str):

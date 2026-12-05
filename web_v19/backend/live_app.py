@@ -10,6 +10,7 @@ import threading
 import subprocess
 
 from pathlib import Path
+from functools import lru_cache
 
 from fastapi import Request, HTTPException
 from fastapi.responses import FileResponse
@@ -602,6 +603,23 @@ def create_live_app(
             status_code=404,
             detail="Delivery not found"
         )
+
+    @lru_cache(maxsize=32)
+    def camera_trail(job_id: str, event_id: str):
+        from web_v19.backend.camera_trajectory import make_trail
+        payload = read_payload(job_id)
+        event = job_delivery(job_id, event_id)
+        src = payload['source']
+        return make_trail(job_root(job_id) / 'input.mp4', event, int(src['width']), int(src['height']))
+
+    @app.get("/api/jobs/{job_id}/deliveries/{event_id}/trajectory")
+    def job_trajectory(job_id: str, event_id: str):
+        return camera_trail(job_id, event_id)
+
+    @app.get("/api/jobs/{job_id}/deliveries/{event_id}/bounce-frame")
+    def job_bounce_frame(job_id: str, event_id: str):
+        from web_v19.backend.assisted_frame import selected_bounce_frame
+        return selected_bounce_frame(read_payload(job_id), job_root(job_id) / "input.mp4", event_id)
 
     @app.get(
         "/api/jobs/{job_id}/deliveries/{event_id}/context"

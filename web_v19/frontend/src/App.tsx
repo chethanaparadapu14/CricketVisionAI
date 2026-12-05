@@ -42,7 +42,8 @@ import type {
   Analysis,
   Capabilities,
   Delivery,
-  Job
+  Job,
+  Point
 } from './types';
 
 const activeStates = [
@@ -88,6 +89,11 @@ function VideoLab({
   const video = useRef<HTMLVideoElement>(null);
 
   const [time, setTime] = useState(0);
+  const [displayFrame, setDisplayFrame] = useState(-1);
+  const [seeking, setSeeking] = useState(false);
+  const [cameraTrail, setCameraTrail] = useState<{key:string; frames:Record<string,Point[]>; accepted_steps:number; total_steps:number} | null>(null);
+  const [trailStatus, setTrailStatus] = useState('');
+  const trailKey = `${jobId ?? ''}:${event?.event_id ?? ''}`;
   const [overlay, setOverlay] = useState(true);
   const [showLinks, setShowLinks] = useState(false);
   const replayEnd = useRef<number | null>(null);
@@ -128,35 +134,82 @@ function VideoLab({
     && height > 0;
 
   useEffect(() => {
-
-    let frame = 0;
-
-    const update = () => {
-
-      if (video.current) {
-        const v = video.current;
-        if (replayEnd.current !== null && v.currentTime >= replayEnd.current) {
-          v.pause();
-          replayEnd.current = null;
-        }
-        setTime(v.currentTime);
+    const v = video.current;
+    if (!v) return;
+    let handle = 0;
+    let disposed = false;
+    const frameCallback = typeof v.requestVideoFrameCallback === 'function';
+    function present(mediaTime:number) {
+      if (disposed || v!.seeking) return;
+      setTime(mediaTime);
+      setDisplayFrame(Math.round(mediaTime * fps));
+      setSeeking(false);
+      if (replayEnd.current !== null && mediaTime >= replayEnd.current) {
+        v!.pause();
+        replayEnd.current = null;
       }
-
-      frame = requestAnimationFrame(update);
+    }
+    function onFrame(_now:number, meta:VideoFrameCallbackMetadata) {
+      present(meta.mediaTime);
+      if (!disposed) handle = v!.requestVideoFrameCallback(onFrame);
+    }
+    function fallback() {
+      present(v!.currentTime);
+      if (!disposed) handle = requestAnimationFrame(fallback);
+    }
+    function invalidate() { setSeeking(true); setDisplayFrame(-1); }
+    function ready() { if (!frameCallback) present(v!.currentTime); }
+    v.addEventListener('seeking', invalidate);
+    v.addEventListener('emptied', invalidate);
+    v.addEventListener('seeked', ready);
+    if (frameCallback) handle = v.requestVideoFrameCallback(onFrame);
+    else handle = requestAnimationFrame(fallback);
+    return () => {
+      disposed = true;
+      if (frameCallback) v.cancelVideoFrameCallback(handle);
+      else cancelAnimationFrame(handle);
+      v.removeEventListener('seeking', invalidate);
+      v.removeEventListener('emptied', invalidate);
+      v.removeEventListener('seeked', ready);
     };
+  }, [jobId, fps]);
 
-    frame = requestAnimationFrame(update);
+  useEffect(() => {
+    setCameraTrail(null);
+    setTrailStatus('');
+    if (!jobId || !event?.event_id) return;
+    const controller = new AbortController();
+    setTrailStatus('Checking camera alignment…');
+    fetch(`/api/jobs/${encodeURIComponent(jobId)}/deliveries/${encodeURIComponent(event.event_id)}/trajectory`, {signal:controller.signal, credentials:'same-origin'})
+      .then(r => {if (!r.ok) throw new Error('Alignment unavailable'); return r.json();})
+      .then(data => {
+        if (controller.signal.aborted) return;
+        if (
+          !data.frames ||
+          typeof data.frames !== 'object' ||
+          Array.isArray(data.frames) ||
+          !Number.isFinite(data.accepted_steps) ||
+          !Number.isFinite(data.total_steps)
+        ) {
+          throw new Error('Invalid alignment response');
+        }
 
-    return () => cancelAnimationFrame(frame);
-
-  }, []);
+        setCameraTrail({...data,key:trailKey});
+        setTrailStatus(`Camera alignment: ${data.accepted_steps}/${data.total_steps} adjacent steps passed`);
+      })
+      .catch(() => {if (!controller.signal.aborted) setTrailStatus('Alignment unavailable — current observation only');});
+    return () => controller.abort();
+  }, [jobId, event?.event_id, trailKey]);
 
   useEffect(() => {
 
     if (metadataReady && video.current && event) {
 
-      video.current.currentTime =
-        event.localization.start_seconds;
+      if (Math.abs(video.current.currentTime-event.localization.start_seconds)>0.001) {
+        setSeeking(true);
+        setDisplayFrame(-1);
+        video.current.currentTime = event.localization.start_seconds;
+      }
     }
 
   }, [event?.event_id, metadataReady]);
@@ -175,8 +228,11 @@ function VideoLab({
       video.current
       && Number.isFinite(seconds)
     ) {
-      video.current.currentTime =
-        Math.max(0, seconds);
+      if (Math.abs(video.current.currentTime-Math.max(0, seconds))>0.001) {
+        setSeeking(true);
+        setDisplayFrame(-1);
+        video.current.currentTime = Math.max(0, seconds);
+      }
     }
   }
 
@@ -186,34 +242,24 @@ function VideoLab({
     setReplayError('');
     const start = trajectory[0].time;
     const last = trajectory[trajectory.length - 1].time;
-    const end = Math.min(v.duration, last + 0.15);
+    const end = Math.min(v.duration, last);
     if (!Number.isFinite(end) || end <= start) return;
     v.pause();
-    v.currentTime = start;
+    if (Math.abs(v.currentTime-start)>0.001) {
+      setSeeking(true);
+      setDisplayFrame(-1);
+      v.currentTime = start;
+    }
     v.playbackRate = speed;
     replayEnd.current = end;
     try { await v.play(); }
     catch { replayEnd.current = null; setReplayError('Replay could not start. Use the video controls.'); }
   }
 
-  const insideDelivery = event
-    ? time >= event.localization.start_seconds
-      && time <= event.localization.end_seconds
-    : false;
-
-  const visiblePoints = insideDelivery
-    ? trajectory.filter(p => p.time <= time)
-    : [];
-
-  const recent =
-    visiblePoints[visiblePoints.length - 1];
-
-  const currentPoint = recent
-    && Number.isFinite(fps)
-    && fps > 0
-    && time - recent.time <= 1.5 / fps
-      ? recent
-      : undefined;
+  const insideDelivery = Boolean(event && !seeking && !video.current?.seeking && trajectory.length && Number.isFinite(fps) && fps>0 && displayFrame>=trajectory[0].frame && displayFrame<=trajectory[trajectory.length-1].frame);
+  const currentPoint = insideDelivery ? trajectory.find(p=>p.frame===displayFrame) : undefined;
+  const aligned = cameraTrail?.key===trailKey ? cameraTrail.frames[String(displayFrame)] : undefined;
+  const visiblePoints:Point[] = insideDelivery ? (aligned ?? (currentPoint ? [currentPoint] : [])) : [];
 
   // Each adjacent observation pair is independent: a phase change alone
   // must not remove a real consecutive-frame connection.
@@ -328,15 +374,15 @@ function VideoLab({
 
             {insideDelivery && bounces
               .filter(b =>
-                b.timestamp <= time
+                visiblePoints.some(p => p.frame === b.candidate_frame)
                 && Number.isFinite(b.x)
                 && Number.isFinite(b.y)
               )
               .map((bounce, index) => (
                 <circle
                   key={index}
-                  cx={bounce.x}
-                  cy={bounce.y}
+                  cx={visiblePoints.find(p=>p.frame===bounce.candidate_frame)!.x}
+                  cy={visiblePoints.find(p=>p.frame===bounce.candidate_frame)!.y}
                   r={Math.max(9, width / 100)}
                   stroke="#ff8a63"
                   strokeWidth="3"
@@ -370,7 +416,7 @@ function VideoLab({
 
         <span>
           Frame {Number.isFinite(fps)
-            ? Math.round(time * fps)
+            ? displayFrame
             : '—'}
           {' · '}
           {fmt(fps)} FPS
@@ -394,6 +440,7 @@ function VideoLab({
           <button disabled={!metadataReady || !trajectory.length} onClick={() => void replayTrack(0.5)}>Slow-motion replay (0.5×)</button>
           <label className="toggle"><input type="checkbox" checked={showLinks} onChange={e => setShowLinks(e.target.checked)}/> Estimated short-gap links (same camera view only)</label>
           {replayError && <span role="status">{replayError}</span>}
+          {trailStatus && <span role="status">{trailStatus}</span>}
 
           <span>
             {quality.observed} observations · {quality.missing} missing frames within track span
@@ -422,9 +469,10 @@ function VideoLab({
       <p className="fine-print">
         Green: observations up to the selected bounce candidate (or all observations if none).
         Gold: observations after the candidate. Orange rings: provisional candidates.
-        Solid lines connect consecutive observed frames. Optional dashed links are estimates
-        across at most two missing frames; camera continuity is not automatically verified.
-        Enable them only after checking the camera view. They do not change analytical results.
+        On-video trails reproject earlier detected centers using locally checked camera alignment.
+        Failed alignment breaks the trail; no missing ball positions are fabricated. Solid lines connect consecutive observations.
+        Optional dashed links connect supported endpoints across short gaps. Camera alignment is approximate, not physical 3D reconstruction.
+        Ball identity and full release-to-batter coverage remain unverified.
         Physical contact requires independent validation.
       </p>
 
@@ -469,6 +517,30 @@ export default function App() {
 
   const inputRef =
     useRef<HTMLInputElement>(null);
+
+  // All seven workspace destinations exist even without a loaded analysis.
+  const [activeSection, setActiveSection] = useState(
+    () => window.location.hash.slice(1) || 'overview'
+  );
+  useEffect(() => {
+    let frame = 0;
+    function syncSection() {
+      const section = window.location.hash.slice(1) || 'overview';
+      setActiveSection(section);
+      cancelAnimationFrame(frame);
+      if (window.location.hash) {
+        frame = requestAnimationFrame(() => {
+          document.getElementById(section)?.scrollIntoView({block: 'start'});
+        });
+      }
+    }
+    syncSection();
+    window.addEventListener('hashchange', syncSection);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('hashchange', syncSection);
+    };
+  }, [Boolean(analysis)]);
 
   function displayResults(
     payload: Analysis,
@@ -556,6 +628,8 @@ export default function App() {
           if (response.ok) {
 
             displayResults(await response.json(), id);
+          } else {
+            setError('This analysis is unavailable in the current browser session. Open an accessible analysis from History, or upload a video.');
           }
 
         } catch {
@@ -766,23 +840,23 @@ export default function App() {
         <div className="nav-label">WORKSPACE</div>
 
         <nav>
-          <a href="#overview">
+          <a href="#overview" aria-current={activeSection === 'overview' ? 'location' : undefined}>
             <Layers3 size={18}/> Overview
           </a>
-          <a href="#upload">
+          <a href="#upload" aria-current={activeSection === 'upload' ? 'location' : undefined}>
             <UploadCloud size={18}/> New Analysis
           </a>
-          <a href="#video-lab">
+          <a href="#video-lab" aria-current={activeSection === 'video-lab' ? 'location' : undefined}>
             <Video size={18}/> Video Lab
           </a>
-          <a href="#tracking">
+          <a href="#tracking" aria-current={activeSection === 'tracking' ? 'location' : undefined}>
             <Activity size={18}/> Tracking Analytics
           </a>
-          <a href="#pitch">
+          <a href="#pitch" aria-current={activeSection === 'pitch' ? 'location' : undefined}>
             <Crosshair size={18}/> Pitch Intelligence
           </a>
-          <a href="#exports"><Download size={18}/> Export Center</a>
-          <a href="#validation">
+          <a href="#exports" aria-current={activeSection === 'exports' ? 'location' : undefined}><Download size={18}/> Export Center</a>
+          <a href="#validation" aria-current={activeSection === 'validation' ? 'location' : undefined}>
             <ShieldCheck size={18}/> Validation
           </a>
         </nav>
@@ -866,7 +940,23 @@ export default function App() {
           </div>
         )}
 
-        <BenchmarkDemo />
+        {!analysis && (
+          <section id="video-lab" className="panel cv-nav-empty">
+            <div className="section-heading">
+              <div><div className="eyebrow">VIDEO LAB</div><h2>Video &amp; trajectory replay</h2></div>
+              <Video size={24}/>
+            </div>
+            <p>{loading ? 'Checking for available analysis…' : 'No accessible video analysis is currently loaded.'}</p>
+            <p>Open a completed analysis from your browser history to replay its original footage and tracked ball path, or upload a new MP4. The precomputed benchmark below contains summary data, not a public video recording.</p>
+            <div className="button-row">
+              <a className="primary" href="#analysis-history">Open Analysis History</a>
+              <a href="#upload">Upload a video →</a>
+              <a href="#tracking">View benchmark tracking →</a>
+            </div>
+          </section>
+        )}
+
+        <BenchmarkDemo navigationFallback={!analysis} />
 
         <section id="upload" className="panel">
 
@@ -1304,13 +1394,14 @@ export default function App() {
 
           </>
         ) : (
-          <section className="panel empty-state">
-            <Database size={36}/>
-            <h2>No analysis loaded</h2>
-            <p>
-              Connect to the backend or process
-              a supported cricket video.
-            </p>
+          <section className="panel" id="validation">
+            <div className="section-heading">
+              <div><div className="eyebrow">BENCHMARK EVIDENCE</div><h2>Validation and reliability</h2></div>
+              <ShieldCheck size={25}/>
+            </div>
+            <p>Precomputed five-minute CPU benchmark: 8 localized deliveries, 132 advanced observations and 6 provisional bounce candidates. The 88% observation coverage is measured within detected track spans, not tracking accuracy.</p>
+            <p>Independent ball-tracking accuracy, physical ground contact and physical pitch accuracy remain unverified. Two conditional pitch projections are available in the benchmark.</p>
+            <a href="#pitch">Review benchmark heatmaps →</a>
           </section>
         )}
 

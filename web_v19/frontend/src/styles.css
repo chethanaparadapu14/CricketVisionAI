@@ -747,3 +747,9 @@ footer {
 .cv-demo-track i {display:block; height:100%; background:#47dcb0; border-radius:5px;}
 .cv-demo .button-row {align-items:center;}
 .cv-demo .button-row a {color:#72ffd1;}
+
+/* Workspace links remain useful in both demo and analysis modes. */
+.sidebar nav a[aria-current="location"] { color: #4ae4b4; background: #172b30; box-shadow: inset 3px 0 #4ae4b4; }
+#overview, #upload, #video-lab, #tracking, #pitch, #exports, #validation, #analysis-history, .cv-nav-destination { scroll-margin-top: 18px; }
+.cv-nav-destination { margin-top: 22px; padding-top: 8px; }
+.cv-nav-empty { margin-bottom: 18px; }
